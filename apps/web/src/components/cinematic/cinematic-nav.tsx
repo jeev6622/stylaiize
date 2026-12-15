@@ -167,7 +167,10 @@ export function CinematicNav() {
               <span className="sr-only">Open menu</span>
             </Button>
           </SheetTrigger>
-          <SheetContent side="right" className="border-neutral-200 bg-white text-neutral-900">
+          <SheetContent
+            side="right"
+            className="border-neutral-200 bg-white bg-none text-neutral-900 backdrop-blur-none [&>button]:text-neutral-600 [&>button:hover]:bg-neutral-100 [&>button:hover]:text-neutral-950"
+          >
             <SheetHeader>
               <SheetTitle className="text-left">
                 <Logo size="sm" tone="dark" />
@@ -179,7 +182,7 @@ export function CinematicNav() {
                   key={link.label}
                   href={link.href}
                   onClick={() => setMenuOpen(false)}
-                  className="rounded-xl px-4 py-3 text-base font-light text-neutral-700 transition-colors hover:bg-neutral-100 hover:text-black"
+                  className="rounded-xl px-4 py-3 text-base font-normal text-neutral-800 transition-colors hover:bg-neutral-100 hover:text-black"
                 >
                   {link.label}
                 </Link>
@@ -199,7 +202,7 @@ export function CinematicNav() {
               {status === "authenticated" ? (
                 <Button
                   variant="secondary"
-                  className="border-neutral-200 bg-neutral-100 text-neutral-900"
+                  className="border-neutral-200 bg-neutral-100 text-neutral-900 hover:bg-neutral-200"
                   onClick={() => {
                     setMenuOpen(false);
                     void onLogout();
@@ -212,7 +215,7 @@ export function CinematicNav() {
                 <Button
                   variant="secondary"
                   asChild
-                  className="border-neutral-200 bg-neutral-100 text-neutral-900"
+                  className="border-neutral-200 bg-neutral-100 text-neutral-900 hover:bg-neutral-200"
                 >
                   <Link href="/login" onClick={() => setMenuOpen(false)}>
                     Sign in

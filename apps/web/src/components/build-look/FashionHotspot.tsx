@@ -123,7 +123,7 @@ export function FashionHotspot({
           >
             <span className="block truncate text-[11px] font-semibold text-white">{label}</span>
             <span className={`mt-0.5 block truncate text-[10px] ${hasProduct ? "text-cyan-200/80" : "text-amber-200/80"}`}>
-              {hasProduct ? subtitle : "No verified product found."}
+              {hasProduct ? subtitle : "No verified product"}
             </span>
           </button>
         </Html>

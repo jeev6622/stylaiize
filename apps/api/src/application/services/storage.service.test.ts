@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseSseData } from "@/infrastructure/ai/http";
 import {
   createUploadToken,
@@ -61,6 +61,84 @@ describe("parseSseData", () => {
   it("ignores comment lines and multi-line data", async () => {
     const frames = ": keep-alive\n\ndata: line1\ndata: line2\n\n";
     expect(await collect(sseStream(frames))).toEqual(["line1\nline2"]);
+  });
+
+  it("resets the idle timeout whenever a chunk arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      const encoder = new TextEncoder();
+      let n = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (n === 5) {
+            controller.close();
+            return;
+          }
+          return new Promise<void>((resolve) => {
+            setTimeout(() => {
+              n += 1;
+              controller.enqueue(encoder.encode(`data: ${n}\n\n`));
+              resolve();
+            }, 20);
+          });
+        },
+      });
+
+      const out: string[] = [];
+      const done = (async () => {
+        for await (const payload of parseSseData(stream, 50)) out.push(payload);
+      })();
+
+      for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(20);
+      await vi.advanceTimersByTimeAsync(0);
+      await done;
+
+      expect(out).toEqual(["1", "2", "3", "4", "5"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels the underlying stream when it stalls", async () => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start() {},
+      cancel() {
+        cancelled = true;
+      },
+    });
+
+    const err = await (async () => {
+      try {
+        for await (const payload of parseSseData(stream, 10)) {
+          throw new Error(`Unexpected payload: ${payload}`);
+        }
+      } catch (e) {
+        return e;
+      }
+    })();
+
+    expect(err).toMatchObject({ name: "AbortError" });
+    expect(cancelled).toBe(true);
+  });
+
+  it("cancels the underlying stream when the consumer stops early", async () => {
+    let cancelled = false;
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode("data: one\n\n"));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+
+    const generator = parseSseData(stream, 1_000);
+    expect(await generator.next()).toMatchObject({ value: "one", done: false });
+    await generator.return(undefined);
+
+    expect(cancelled).toBe(true);
   });
 });
 

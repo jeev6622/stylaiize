@@ -112,6 +112,21 @@ const UNMANAGED_PROVIDERS: ShoppingProviderStatusEntry[] = [
     lastRateLimitedAt: null,
   },
   {
+    id: "jk_picks",
+    label: "JK Pick",
+    connected: false,
+    requiresCredentials: false,
+    supported: true,
+    state: "not_configured",
+    reason:
+      "Set JKPICK_ENABLED=true and point JKPICK_MONGO_URI at the local JK Pick database (and JKPICK_STORE_URL) to connect the men's JK Pick store.",
+    lastSuccessAt: null,
+    lastErrorAt: null,
+    lastSuccessfulSyncAt: null,
+    rateLimitEvents: 0,
+    lastRateLimitedAt: null,
+  },
+  {
     id: "other_approved_feed",
     label: "Other approved product feed",
     connected: false,
@@ -292,7 +307,9 @@ export class MultiShoppingProvider implements ShoppingProviderPort {
             supportedAudiences:
               entry.id === "livostyle"
                 ? (["women"] as ShopAudience[])
-                : (["men", "women", "unisex", "all"] as ShopAudience[]),
+                : entry.id === "jk_picks"
+                  ? (["men"] as ShopAudience[])
+                  : (["men", "women", "unisex", "all"] as ShopAudience[]),
           };
           return configured
             ? {

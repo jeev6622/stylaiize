@@ -1,80 +1,85 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import {
-  FASHION_MODEL_ACCEPTED_LICENSES,
-  FASHION_MODEL_ASSETS,
-  FASHION_MODEL_LICENSE_FILE,
-  getFashionModelAsset,
   type FashionLicenseRecord,
   type FashionModelAsset,
   type FashionModelId,
 } from "./fashion-model-catalog";
+import { getAvatarProvider } from "./avatar/avatar-provider";
+import { collectBodyMesh } from "./avatar/three-adapter";
+import { detectLandmarks, type AvatarLandmarks } from "./avatar/geometry/landmarks";
+import type { MeshData } from "./avatar/geometry/mesh-data";
 
-export type FashionModelStatus =
-  | "checking"
-  | "license-unverified"
-  | "missing"
-  | "loading"
-  | "ready"
-  | "error";
+export type FashionModelStatus = "checking" | "missing" | "loading" | "ready" | "error";
 
 export interface FashionModelState {
   status: FashionModelStatus;
   asset: FashionModelAsset;
   scene: THREE.Group | null;
-  license: FashionLicenseRecord | null;
+  license: FashionLicenseRecord;
+  title: string;
+  landmarks: AvatarLandmarks | null;
+  bodyGeometry: MeshData | null;
+  fittable: boolean;
   issues: string[];
-  blockingIssues: string[];
-  licenseIssues: string[];
-  availableAssets: string[];
-  missingAssets: string[];
   error: string | null;
+  retry: () => void;
 }
 
 interface PreparedModel {
   scene: THREE.Group;
+  license: FashionLicenseRecord;
+  title: string;
+  landmarks: AvatarLandmarks | null;
+  bodyGeometry: MeshData | null;
   issues: string[];
-  blockingIssues: string[];
+}
+
+interface GlbAssetExtras {
+  author?: unknown;
+  license?: unknown;
+  source?: unknown;
+  title?: unknown;
+}
+
+const ACCEPTED_LICENSES = new Set(["CC-BY-4.0", "CC0-1.0"]);
+
+function readAssetMetadata(
+  gltf: { parser?: { json?: { asset?: { extras?: GlbAssetExtras } } } },
+  asset: FashionModelAsset,
+): { license: FashionLicenseRecord; title: string; issue: string | null } {
+  const extras = gltf.parser?.json?.asset?.extras ?? {};
+  const rawLicense = typeof extras.license === "string" ? extras.license : "";
+  const identifier = /CC-[A-Za-z0-9.-]+/.exec(rawLicense)?.[0] ?? asset.license.identifier;
+  const holder =
+    typeof extras.author === "string" && extras.author.trim()
+      ? extras.author
+      : asset.license.holder;
+  const source =
+    typeof extras.source === "string" && /^https?:\/\//i.test(extras.source)
+      ? extras.source
+      : asset.license.source;
+  const title =
+    typeof extras.title === "string" && extras.title.trim() ? extras.title : asset.title;
+  const issue = ACCEPTED_LICENSES.has(identifier.toUpperCase())
+    ? null
+    : `Unsupported avatar licence '${identifier}'.`;
+  return {
+    license: { identifier, name: asset.license.name, holder, source },
+    title,
+    issue,
+  };
 }
 
 const availabilityCache = new Map<string, Promise<boolean>>();
-const licenseCache = new Map<string, Promise<FashionLicenseRecord[]>>();
 const modelCache = new Map<string, Promise<PreparedModel>>();
 
-const TEXTURE_KEYS = [
-  "map",
-  "normalMap",
-  "roughnessMap",
-  "metalnessMap",
-  "aoMap",
-  "emissiveMap",
-  "alphaMap",
-  "bumpMap",
-  "displacementMap",
-  "lightMap",
-] as const;
+const MANNEQUIN_COLOR = "#b9b3aa";
 
-const ACCEPTED_LICENSE_IDS: readonly string[] = FASHION_MODEL_ACCEPTED_LICENSES;
-
-function normalizeLicenseId(value: string): string {
-  return value.trim().toUpperCase().replace(/\s+/g, "-");
-}
-
-function parseLicenseRecords(contents: string): FashionLicenseRecord[] {
-  const records: FashionLicenseRecord[] = [];
-  for (const rawLine of contents.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    const [fileName, identifier, name, holder, source] = line
-      .split("|")
-      .map((part) => part.trim());
-    if (!fileName || !identifier || !name || !holder || !source) continue;
-    if (!/^https?:\/\//i.test(source)) continue;
-    records.push({ fileName, identifier, name, holder, source });
-  }
-  return records;
+function materialsOf(mesh: THREE.Mesh): THREE.Material[] {
+  return Array.isArray(mesh.material) ? mesh.material : [mesh.material];
 }
 
 function probeAsset(path: string): Promise<boolean> {
@@ -87,95 +92,58 @@ function probeAsset(path: string): Promise<boolean> {
   return request;
 }
 
-function loadLicenseRecords(): Promise<FashionLicenseRecord[]> {
-  const cached = licenseCache.get(FASHION_MODEL_LICENSE_FILE);
-  if (cached) return cached;
-  const request = fetch(FASHION_MODEL_LICENSE_FILE, { cache: "no-store" })
-    .then((response) => (response.ok ? response.text() : ""))
-    .then(parseLicenseRecords)
-    .catch(() => []);
-  licenseCache.set(FASHION_MODEL_LICENSE_FILE, request);
-  return request;
+export function normalizeToHeight(root: THREE.Object3D, targetHeight: number): void {
+  root.updateMatrixWorld(true);
+  const bounds = new THREE.Box3().setFromObject(root);
+  const height = bounds.max.y - bounds.min.y;
+  const scale = targetHeight / (height > 0 ? height : 1);
+  root.scale.multiplyScalar(scale);
+
+  // Re-measure after scaling, then translate in world space so the feet sit on
+  // the floor and the body is centred. This also handles assets whose root node
+  // already carries a translation.
+  root.updateMatrixWorld(true);
+  const scaled = new THREE.Box3().setFromObject(root);
+  const center = scaled.getCenter(new THREE.Vector3());
+  root.position.x -= center.x;
+  root.position.y -= scaled.min.y;
+  root.position.z -= center.z;
+  root.updateMatrixWorld(true);
 }
 
-function verifyAssetLicense(
-  asset: FashionModelAsset,
-  records: readonly FashionLicenseRecord[],
-): { record: FashionLicenseRecord | null; issue: string | null } {
-  const record = records.find((item) => item.fileName === asset.fileName);
-  if (!record) {
-    return { record: null, issue: `${asset.fileName}: no entry in ${FASHION_MODEL_LICENSE_FILE}` };
-  }
-  if (!ACCEPTED_LICENSE_IDS.includes(normalizeLicenseId(record.identifier))) {
-    return {
-      record: null,
-      issue: `${asset.fileName}: licence '${record.identifier}' is not accepted`,
-    };
-  }
-  return { record, issue: null };
-}
-
-function materialsOf(mesh: THREE.Mesh): THREE.Material[] {
-  return Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-}
-
-function validateMaterials(root: THREE.Object3D): {
-  issues: string[];
-  blockingIssues: string[];
-} {
+function validateMaterials(root: THREE.Object3D): string[] {
   const issues: string[] = [];
-  const blockingIssues: string[] = [];
-  let pbrMaterialCount = 0;
+  let pbrCount = 0;
   let textureCount = 0;
 
   root.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     const materials = materialsOf(object);
     if (materials.length === 0) {
-      blockingIssues.push(`${object.name || "mesh"}: no material assigned`);
+      issues.push(`${object.name || "mesh"}: no material assigned`);
       return;
     }
-
-    materials.forEach((material, index) => {
-      if (!(material instanceof THREE.MeshStandardMaterial)) {
-        issues.push(`${object.name || "mesh"}[${index}]: not a PBR material`);
-        return;
-      }
-      pbrMaterialCount += 1;
-
-      for (const key of TEXTURE_KEYS) {
-        const texture = material[key] as THREE.Texture | null | undefined;
-        if (!texture) continue;
-        textureCount += 1;
-        if (!texture.image) {
-          blockingIssues.push(
-            `${object.name || "mesh"}[${index}]: ${key} texture has no image data`,
-          );
-        }
-      }
-    });
+    for (const material of materials) {
+      if (!(material instanceof THREE.MeshStandardMaterial)) continue;
+      pbrCount += 1;
+      if (material.map) textureCount += 1;
+    }
   });
 
-  if (pbrMaterialCount === 0) {
-    blockingIssues.push("No PBR materials were found in the model.");
-  }
+  if (pbrCount === 0) issues.push("The avatar has no PBR material.");
   if (textureCount === 0) {
-    issues.push("No PBR texture maps were found in the model.");
+    issues.push("The avatar body is untextured, so a neutral mannequin material is used.");
   }
-
-  return { issues, blockingIssues };
+  return issues;
 }
 
-function normalizeModel(root: THREE.Object3D): void {
-  const bounds = new THREE.Box3().setFromObject(root);
-  const size = bounds.getSize(new THREE.Vector3());
-  const center = bounds.getCenter(new THREE.Vector3());
-  const height = size.y > 0 ? size.y : 1.8;
-  const scale = 1.8 / height;
-
-  root.scale.setScalar(scale);
-  root.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
-  root.updateMatrixWorld(true);
+function hasBlockingIssue(issues: string[]): boolean {
+  return issues.some(
+    (issue) =>
+      issue.includes("no material") ||
+      issue.includes("no PBR material") ||
+      issue.includes("licence"),
+  );
 }
 
 async function prepareModel(asset: FashionModelAsset): Promise<PreparedModel> {
@@ -198,15 +166,36 @@ async function prepareModel(asset: FashionModelAsset): Promise<PreparedModel> {
       if (!(material instanceof THREE.MeshStandardMaterial)) return material;
       const clone = material.clone();
       clone.emissive = clone.emissive.clone();
+      if (asset.kind === "fittable" && !clone.map) {
+        clone.color = new THREE.Color(MANNEQUIN_COLOR);
+        clone.roughness = 0.85;
+        clone.metalness = 0;
+      }
       return clone;
     });
     object.material = Array.isArray(object.material) ? materials : materials[0]!;
   });
 
-  const validation = validateMaterials(root);
-  normalizeModel(root);
+  const metadata = readAssetMetadata(gltf, asset);
+  const issues = validateMaterials(root);
+  if (metadata.issue) issues.push(metadata.issue);
+  normalizeToHeight(root, asset.targetHeightMeters);
 
-  return { scene: root, issues: validation.issues, blockingIssues: validation.blockingIssues };
+  let bodyGeometry: MeshData | null = null;
+  let landmarks: AvatarLandmarks | null = null;
+  if (asset.kind === "fittable") {
+    bodyGeometry = collectBodyMesh(root);
+    landmarks = detectLandmarks(bodyGeometry);
+  }
+
+  return {
+    scene: root,
+    license: metadata.license,
+    title: metadata.title,
+    landmarks,
+    bodyGeometry,
+    issues,
+  };
 }
 
 function loadModel(asset: FashionModelAsset): Promise<PreparedModel> {
@@ -221,63 +210,33 @@ function loadModel(asset: FashionModelAsset): Promise<PreparedModel> {
 }
 
 export function useFashionModels(selectedId: FashionModelId): FashionModelState {
-  const asset = useMemo(() => getFashionModelAsset(selectedId), [selectedId]);
+  const provider = useMemo(() => getAvatarProvider(selectedId), [selectedId]);
+  const asset = provider.asset;
   const [status, setStatus] = useState<FashionModelStatus>("checking");
   const [model, setModel] = useState<PreparedModel | null>(null);
-  const [license, setLicense] = useState<FashionLicenseRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [licenseIssues, setLicenseIssues] = useState<string[]>([]);
-  const [availableAssets, setAvailableAssets] = useState<string[]>([]);
-  const [missingAssets, setMissingAssets] = useState<string[]>([]);
+  const [attempt, setAttempt] = useState(0);
   const activeRequest = useRef(0);
+
+  const retry = useCallback(() => {
+    modelCache.delete(asset.path);
+    availabilityCache.delete(asset.path);
+    setAttempt((value) => value + 1);
+  }, [asset.path]);
 
   useEffect(() => {
     const requestId = activeRequest.current + 1;
     activeRequest.current = requestId;
     setModel(null);
-    setLicense(null);
     setError(null);
-    setLicenseIssues([]);
-    setAvailableAssets([]);
-    setMissingAssets([]);
     setStatus("checking");
-
     let cancelled = false;
 
     void (async () => {
       try {
-        const [licenseRecords, availability] = await Promise.all([
-          loadLicenseRecords(),
-          Promise.all(
-            FASHION_MODEL_ASSETS.map(async (candidate) => ({
-              path: candidate.path,
-              exists: await probeAsset(candidate.path),
-            })),
-          ),
-        ]);
+        const available = await probeAsset(asset.path);
         if (cancelled || requestId !== activeRequest.current) return;
-
-        const checks = FASHION_MODEL_ASSETS.map((candidate) => ({
-          asset: candidate,
-          ...verifyAssetLicense(candidate, licenseRecords),
-        }));
-        const issues = checks.flatMap((check) => (check.issue ? [check.issue] : []));
-        const selectedCheck = checks.find((check) => check.asset.id === asset.id);
-
-        setLicenseIssues(issues);
-        setLicense(selectedCheck?.record ?? null);
-        setAvailableAssets(
-          availability.filter((item) => item.exists).map((item) => item.path),
-        );
-        setMissingAssets(
-          availability.filter((item) => !item.exists).map((item) => item.path),
-        );
-
-        if (!selectedCheck?.record) {
-          setStatus("license-unverified");
-          return;
-        }
-        if (!availability.find((item) => item.path === asset.path)?.exists) {
+        if (!available) {
           setStatus("missing");
           return;
         }
@@ -286,8 +245,8 @@ export function useFashionModels(selectedId: FashionModelId): FashionModelState 
         const prepared = await loadModel(asset);
         if (cancelled || requestId !== activeRequest.current) return;
 
-        if (prepared.blockingIssues.length > 0) {
-          setError(prepared.blockingIssues.join(" "));
+        if (hasBlockingIssue(prepared.issues)) {
+          setError(prepared.issues.join(" "));
           setStatus("error");
           return;
         }
@@ -296,7 +255,7 @@ export function useFashionModels(selectedId: FashionModelId): FashionModelState 
         setStatus("ready");
       } catch (loadError) {
         if (cancelled || requestId !== activeRequest.current) return;
-        setError(loadError instanceof Error ? loadError.message : "The model could not be loaded.");
+        setError(loadError instanceof Error ? loadError.message : "The avatar could not be loaded.");
         setStatus("error");
       }
     })();
@@ -304,18 +263,19 @@ export function useFashionModels(selectedId: FashionModelId): FashionModelState 
     return () => {
       cancelled = true;
     };
-  }, [asset]);
+  }, [asset, attempt]);
 
   return {
     status,
     asset,
     scene: model?.scene ?? null,
-    license,
+    license: model?.license ?? asset.license,
+    title: model?.title ?? asset.title,
+    landmarks: model?.landmarks ?? null,
+    bodyGeometry: model?.bodyGeometry ?? null,
+    fittable: provider.supportsGarmentFitting,
     issues: model?.issues ?? [],
-    blockingIssues: model?.blockingIssues ?? [],
-    licenseIssues,
-    availableAssets,
-    missingAssets,
     error,
+    retry,
   };
 }

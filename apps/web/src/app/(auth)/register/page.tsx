@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowRight, BadgeCheck, Check, Eye, EyeOff, Loader2, Mail, ShieldCheck, Smartphone, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowRight, BadgeCheck, Check, Eye, EyeOff, Loader2, Mail, ShieldCheck, Smartphone, Sparkles } from "lucide-react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { isValidEmail, isValidPassword, maskMobile, normalizeIndianMobile } from "@stylaiize/shared";
@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { ApiError } from "@/lib/api";
 import { redirectAfterLogin } from "@/lib/auth-redirect";
+import { useAuthConfig } from "@/lib/auth-config";
 import { useAuth, type StartRegistrationResult, type VerificationChannel } from "@/lib/auth";
 
 type VerificationState =
@@ -55,6 +56,8 @@ export default function RegisterPage() {
     verifyRegistrationOtp,
     completeRegistration,
   } = useAuth();
+  const { config } = useAuthConfig();
+  const emailVerificationUnavailable = config?.emailOtpAvailable === false;
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -69,6 +72,7 @@ export default function RegisterPage() {
   const [mobileCode, setMobileCode] = useState("");
   const [emailState, setEmailState] = useState<VerificationState>("idle");
   const [mobileState, setMobileState] = useState<VerificationState>("idle");
+  const [mobileOtpSent, setMobileOtpSent] = useState(false);
   const [emailMessage, setEmailMessage] = useState("");
   const [mobileMessage, setMobileMessage] = useState("");
   const [emailResendIn, setEmailResendIn] = useState(0);
@@ -93,6 +97,12 @@ export default function RegisterPage() {
   async function handleDetails(e: FormEvent) {
     e.preventDefault();
     if (submitting) return;
+    if (emailVerificationUnavailable) {
+      toast.error(
+        "Email verification is temporarily unavailable because email delivery is not configured.",
+      );
+      return;
+    }
 
     const normalizedMobile = normalizeIndianMobile(mobile);
     if (name.trim().length < 2) {
@@ -128,14 +138,31 @@ export default function RegisterPage() {
       });
       setRegistration(result);
       setEmailState("sent");
-      setMobileState("sent");
       setEmailMessage("We sent a six-digit code to your email.");
-      setMobileMessage("We sent a six-digit code to your mobile number.");
       setExpiresAt(new Date(result.expiresAt).getTime());
       setEmailResendIn(60);
-      setMobileResendIn(60);
-      toast.success("Verification codes sent.");
+      setMobileOtpSent(result.mobileOtpSent);
+      if (result.mobileOtpSent) {
+        setMobileState("sent");
+        setMobileMessage("We sent a six-digit code to your mobile number.");
+        setMobileResendIn(60);
+      } else {
+        setMobileState("idle");
+        setMobileMessage("");
+        setMobileResendIn(0);
+      }
+      toast.success(
+        result.mobileOtpSent
+          ? "Verification codes sent."
+          : "Email verification code sent. Phone verification is unavailable on this deployment.",
+      );
     } catch (error) {
+      if (errorCode(error) === "EMAIL_DELIVERY_UNAVAILABLE") {
+        setEmailState("error");
+        setEmailMessage(
+          "Email verification is temporarily unavailable. No code was sent.",
+        );
+      }
       toast.error(errorMessage(error));
     } finally {
       setSubmitting(false);
@@ -202,7 +229,7 @@ export default function RegisterPage() {
 
   async function handleComplete() {
     if (!registration || completing) return;
-    if (emailState !== "verified" || mobileState !== "verified") return;
+    if (emailState !== "verified") return;
 
     setCompleting(true);
     try {
@@ -351,9 +378,22 @@ export default function RegisterPage() {
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           {registration
-            ? "Enter both codes to secure your StylAIze account."
+            ? "Verify your email to secure your StylAIze account."
             : "Five styled outfits for your next event, in under a minute."}
         </p>
+
+        {emailVerificationUnavailable && !registration && (
+          <div
+            role="alert"
+            className="mt-4 flex items-start gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-200"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <p>
+              Email verification is temporarily unavailable because email delivery is not
+              configured on this deployment. No verification code will be sent.
+            </p>
+          </div>
+        )}
 
         {!registration ? (
           <form onSubmit={handleDetails} className="mt-6 space-y-4" noValidate>
@@ -402,6 +442,12 @@ export default function RegisterPage() {
                 />
               </div>
               <p className="text-xs text-muted-foreground">Enter a 10-digit Indian mobile number.</p>
+              {config?.mobileOtpAvailable === false && (
+                <p className="text-xs text-amber-300/90">
+                  Phone verification is currently unavailable. You can still create your account
+                  after verifying your email.
+                </p>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -422,7 +468,7 @@ export default function RegisterPage() {
                   onClick={() => setShowPassword((value) => !value)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
                   aria-label={showPassword ? "Hide password" : "Show password"}
-                  tabIndex={-1}
+                  aria-pressed={showPassword}
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
@@ -448,14 +494,18 @@ export default function RegisterPage() {
                   onClick={() => setShowConfirm((value) => !value)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
                   aria-label={showConfirm ? "Hide confirmation" : "Show confirmation"}
-                  tabIndex={-1}
+                  aria-pressed={showConfirm}
                 >
                   {showConfirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
             </div>
 
-            <Button type="submit" className="w-full" disabled={submitting}>
+            <Button
+              type="submit"
+              className="w-full"
+              disabled={submitting || emailVerificationUnavailable}
+            >
               {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
               Send verification codes
             </Button>
@@ -473,23 +523,48 @@ export default function RegisterPage() {
               "Email address",
               registration.email,
             )}
-            {verificationBlock(
-              "mobile",
-              mobileState,
-              mobileMessage,
-              mobileCode,
-              setMobileCode,
-              mobileResendIn,
-              <Smartphone className="h-4 w-4" />,
-              "Mobile number",
-              `+91 ${maskMobile(registration.mobile)}`,
+            {mobileOtpSent ? (
+              verificationBlock(
+                "mobile",
+                mobileState,
+                mobileMessage,
+                mobileCode,
+                setMobileCode,
+                mobileResendIn,
+                <Smartphone className="h-4 w-4" />,
+                "Mobile number",
+                `+91 ${maskMobile(registration.mobile)}`,
+              )
+            ) : (
+              <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-4">
+                <div className="flex items-start gap-3">
+                  <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-white/10 bg-white/5 text-muted-foreground">
+                    <Smartphone className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-sm font-medium">Mobile number</p>
+                      <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Unavailable
+                      </span>
+                    </div>
+                    <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                      +91 {maskMobile(registration.mobile)}
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Phone verification is temporarily unavailable, so no SMS code was sent.
+                      Verify your email to create your account.
+                    </p>
+                  </div>
+                </div>
+              </div>
             )}
 
             <Button
               type="button"
               className="w-full"
               onClick={() => void handleComplete()}
-              disabled={completing || emailState !== "verified" || mobileState !== "verified"}
+              disabled={completing || emailState !== "verified"}
             >
               {completing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
               Create account

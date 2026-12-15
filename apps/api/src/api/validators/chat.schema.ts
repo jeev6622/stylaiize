@@ -14,6 +14,11 @@ const imagePartSchema = z.object({
 
 export const sendMessageSchema = z.object({
   conversationId: z.string().min(1, "Conversation id cannot be empty.").nullish(),
+  /**
+   * Client-generated idempotency key for the user message. Retrying the same
+   * send (network drop, reload) reuses this message instead of duplicating it.
+   */
+  clientMessageId: z.string().uuid("Invalid client message id.").optional(),
   content: z.string().trim().min(1, "Message cannot be empty.").max(4000, "Message is too long."),
   images: z.array(imagePartSchema).max(4, "Maximum 4 images per message.").optional(),
 });

@@ -10,8 +10,6 @@ import type {
   BuildLookAudience,
   BuildLookShopResult,
   BuildYourLookData,
-  CompleteOutfitImageResponse,
-  CompleteOutfitImageStatus,
   GroomingPlan,
   OutfitItemType,
   Product,
@@ -27,7 +25,6 @@ import {
 } from "@stylaiize/shared";
 import { toOutfitData, toApiItems } from "@/lib/build-look";
 import {
-  buildCompleteOutfitImageRequestPayload,
   buildItemShoppingQueries,
   buildLookShopFingerprint,
   type BuildLookContext,
@@ -54,7 +51,7 @@ import {
 import type { OutfitData } from "@/components/build-look/types";
 import type { FashionModelId } from "@/components/build-look/fashion-model-catalog";
 import { BackgroundEffects } from "@/components/build-look/BackgroundEffects";
-import { CompleteOutfitImage } from "@/components/build-look/CompleteOutfitImage";
+import { CompleteOutfitTryOn } from "@/components/build-look/CompleteOutfitTryOn";
 import { OutfitStudio } from "@/components/build-look/OutfitStudio";
 import { OutfitSummaryPanel } from "@/components/build-look/OutfitSummaryPanel";
 import { OutfitPieceBreakdown } from "@/components/build-look/OutfitPieceBreakdown";
@@ -120,13 +117,8 @@ export default function BuildLookPage() {
   const [shopResult, setShopResult] = useState<BuildLookShopResult | null>(null);
   const [shopError, setShopError] = useState<string | null>(null);
   const [isShopping, setIsShopping] = useState(false);
-  const [isGeneratingImage, setIsGeneratingImage] = useState(false);
-  const [imageStatus, setImageStatus] = useState<CompleteOutfitImageStatus | null>(null);
-  const [imageMessage, setImageMessage] = useState<string | null>(null);
   const shopRequestRef = useRef(0);
   const shopFingerprintRef = useRef<string | null>(null);
-  const imageRequestRef = useRef(0);
-  const imageFingerprintRef = useRef<string | null>(null);
 
   const outfit: OutfitData | null = useMemo(
     () => (look ? toOutfitData(look) : null),
@@ -145,6 +137,9 @@ export default function BuildLookPage() {
 
   const shopAudience: ShopAudience =
     selectedAudience(look?.audience ?? form.audience) ?? "all";
+
+  const tryOnAudience: ShopAudience =
+    selectedAudience(look?.audience ?? form.audience) ?? "unisex";
 
   const outfitPieces = useMemo(
     () => (outfit ? buildOutfitPieces(outfit.items, shopResult, shopAudience) : []),
@@ -246,7 +241,6 @@ export default function BuildLookPage() {
               category: item.category,
               color: item.color || null,
               brand: item.brand || null,
-              size: item.size || null,
               audience: context.audience,
               style: context.style,
               query: queries[index],
@@ -267,49 +261,6 @@ export default function BuildLookPage() {
         return null;
       } finally {
         if (requestId === shopRequestRef.current) setIsShopping(false);
-      }
-    },
-    [],
-  );
-
-  const runImage = useCallback(
-    async (
-      targetLook: BuildYourLookData,
-      context: BuildLookContext,
-      selectedShopResult?: BuildLookShopResult | null,
-      options: { force?: boolean } = {},
-    ) => {
-      if (targetLook.items.length === 0) return;
-      const fingerprint = buildLookShopFingerprint(targetLook, context);
-      if (!options.force && imageFingerprintRef.current === fingerprint) return;
-      const requestId = ++imageRequestRef.current;
-      imageFingerprintRef.current = fingerprint;
-      setIsGeneratingImage(true);
-      setImageStatus(null);
-      setImageMessage(null);
-      try {
-        const result = await apiClient.post<CompleteOutfitImageResponse>(
-          API_ENDPOINTS.buildYourLook.completeOutfitImage,
-          buildCompleteOutfitImageRequestPayload(targetLook, context, selectedShopResult),
-          { timeoutMs: 120_000 },
-        );
-        if (requestId !== imageRequestRef.current) return;
-        const generatedImage = result.completeOutfitImage ?? result.image ?? null;
-        setLook((current) =>
-          current ? { ...current, completeOutfitImage: generatedImage } : current,
-        );
-        setImageStatus(result.status === "success" && !generatedImage ? "error" : result.status);
-        setImageMessage(result.message ?? null);
-      } catch (err) {
-        if (requestId !== imageRequestRef.current) return;
-        setImageStatus("error");
-        setImageMessage(
-          err instanceof Error && err.message
-            ? err.message
-            : "Complete-outfit image generation failed.",
-        );
-      } finally {
-        if (requestId === imageRequestRef.current) setIsGeneratingImage(false);
       }
     },
     [],
@@ -337,19 +288,15 @@ export default function BuildLookPage() {
       setActiveItemId(null);
       setShopResult(null);
       setShopError(null);
-      setImageStatus(null);
-      setImageMessage(null);
       shopFingerprintRef.current = null;
-      imageFingerprintRef.current = null;
       toast.success("Your look is ready.");
-      const shop = await runShop(res.look, generatedContext);
-      void runImage(res.look, generatedContext, shop);
+      await runShop(res.look, generatedContext);
     } catch (err) {
       setError(messageFor(err, "Could not build your look. Please try again."));
     } finally {
       setIsGenerating(false);
     }
-  }, [generateBrief, lookContext, runImage, runShop]);
+  }, [generateBrief, lookContext, runShop]);
 
   const handleReplace = useCallback(
     async (itemId: string) => {
@@ -367,10 +314,7 @@ export default function BuildLookPage() {
         setLook(res.look);
         setShopResult(null);
         setShopError(null);
-        setImageStatus(null);
-        setImageMessage(null);
         shopFingerprintRef.current = null;
-        imageFingerprintRef.current = null;
         toast.success("Item replaced.");
       } catch (err) {
         setError(messageFor(err, "Could not replace that item."));
@@ -397,10 +341,7 @@ export default function BuildLookPage() {
       setLook(res.look);
       setShopResult(null);
       setShopError(null);
-      setImageStatus(null);
-      setImageMessage(null);
       shopFingerprintRef.current = null;
-      imageFingerprintRef.current = null;
       toast.success("Item added to your look.");
     } catch (err) {
       setError(messageFor(err, "Could not add an item."));
@@ -422,10 +363,7 @@ export default function BuildLookPage() {
     setActiveItemId(null);
     setShopResult(null);
     setShopError(null);
-    setImageStatus(null);
-    setImageMessage(null);
     shopFingerprintRef.current = null;
-    imageFingerprintRef.current = null;
     getScrollContainer()?.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
 
@@ -530,10 +468,7 @@ export default function BuildLookPage() {
     setLook(saved.look);
     setGrooming(saved.grooming);
     setShopResult(matches ? saved.shopResult : null);
-    setImageStatus(saved.imageStatus);
-    setImageMessage(saved.imageMessage);
     shopFingerprintRef.current = matches ? fingerprint : null;
-    imageFingerprintRef.current = saved.look.completeOutfitImage ? fingerprint : null;
   }, []);
 
   useEffect(() => {
@@ -544,10 +479,10 @@ export default function BuildLookPage() {
       grooming,
       shopResult,
       shopFingerprint: buildLookShopFingerprint(look, lookContext),
-      imageStatus,
-      imageMessage,
+      imageStatus: null,
+      imageMessage: null,
     });
-  }, [form, grooming, imageMessage, imageStatus, look, lookContext, shopResult]);
+  }, [form, grooming, look, lookContext, shopResult]);
 
   useEffect(() => {
     const saved = readAvatarPreference();
@@ -673,18 +608,14 @@ export default function BuildLookPage() {
           </div>
         </header>
 
-        <CompleteOutfitImage
-          image={outfit.completeOutfitImage ?? null}
-          audience={shopAudience}
-          status={imageStatus}
-          message={imageMessage}
-          isLoading={isGeneratingImage}
-          onGenerate={() => {
-            if (look) void runImage(look, lookContext, shopResult, { force: true });
-          }}
-          onRetry={() => {
-            if (look) void runImage(look, lookContext, shopResult, { force: true });
-          }}
+        <CompleteOutfitTryOn
+          items={outfit.items}
+          shopResult={shopResult}
+          audience={tryOnAudience}
+          eventName={outfit.eventName}
+          style={form.style}
+          budget={outfit.estimatedBudgetInr?.max ?? null}
+          onSaved={() => router.push("/library")}
         />
 
         <div className="mt-6">
@@ -716,7 +647,14 @@ export default function BuildLookPage() {
         </div>
 
         <div className="mt-6">
-          <OutfitShoppingList result={shopResult} notice={shoppingNotice} />
+          <OutfitShoppingList
+            result={shopResult}
+            items={outfit.items}
+            audience={shopAudience}
+            notice={shoppingNotice}
+            activeItemId={activeItemId}
+            onSelect={handleHotspotClick}
+          />
         </div>
 
         <div className="mt-6">

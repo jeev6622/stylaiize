@@ -18,8 +18,10 @@ function isActive(record: OTPRecord, now = Date.now()): boolean {
 export class InMemoryOTPRepository implements OTPRepository {
   private readonly store = new Map<string, OTPRecord>();
 
-  async create(record: OTPRecord): Promise<void> {
-    this.store.set(record.id, structuredClone(record));
+  async create(record: OTPRecord): Promise<OTPRecord> {
+    const stored = structuredClone(record);
+    this.store.set(stored.id, stored);
+    return structuredClone(stored);
   }
 
   async findByTarget(target: string, purpose: string): Promise<OTPRecord | null> {

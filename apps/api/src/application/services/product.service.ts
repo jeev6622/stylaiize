@@ -12,6 +12,7 @@ import type {
 } from "@stylaiize/shared";
 import { noApprovedShoppingProviderMessage } from "@stylaiize/shared";
 import { AppError } from "@/utils/errors";
+import { env } from "@/config/env";
 import {
   resolveShoppingProvider,
   shoppingProviderStatus,
@@ -58,18 +59,33 @@ const SHOP_CATEGORY_HINTS: Record<string, string> = {
   bags: "bag",
 };
 
-function httpsUrl(value: string | null | undefined): boolean {
+function isLoopbackHost(hostname: string): boolean {
+  return (
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "[::1]" ||
+    hostname === "::1"
+  );
+}
+
+function shoppableUrl(value: string | null | undefined): boolean {
   if (!value) return false;
   try {
     const parsed = new URL(value);
-    return parsed.protocol === "https:" && parsed.hostname.length > 0;
+    if (parsed.hostname.length === 0) return false;
+    if (parsed.protocol === "https:") return true;
+    return (
+      env.NODE_ENV !== "production" &&
+      parsed.protocol === "http:" &&
+      isLoopbackHost(parsed.hostname)
+    );
   } catch {
     return false;
   }
 }
 
 function directProductUrl(value: string | null | undefined): boolean {
-  if (!httpsUrl(value)) return false;
+  if (!shoppableUrl(value)) return false;
   const parsed = new URL(value as string);
   const segments = parsed.pathname.split("/").filter(Boolean);
   if (segments.length < 2) return false;
@@ -82,7 +98,7 @@ function directProductUrl(value: string | null | undefined): boolean {
 function verifiedProductCandidate(product: Product): boolean {
   return (
     Boolean(product.imageUrl) &&
-    httpsUrl(product.imageUrl) &&
+    shoppableUrl(product.imageUrl) &&
     directProductUrl(product.buyUrl) &&
     product.currency === "INR" &&
     Boolean(product.priceVerifiedAt) &&

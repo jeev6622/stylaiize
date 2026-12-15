@@ -8,6 +8,8 @@ const api = vi.hoisted(() => ({ post: vi.fn() }));
 
 vi.mock("@/lib/api", () => ({
   apiClient: { post: api.post },
+  getAccessToken: () => "test-token",
+  resolveApiUrl: (path: string) => `http://localhost:4000${path}`,
   ApiError: class ApiError extends Error {
     code?: string;
   },
@@ -88,7 +90,7 @@ describe("BuildLookPage automatic workflow", () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
-  it("runs shopping and image generation immediately after a successful look", async () => {
+  it("runs shopping automatically after a successful look without rendering complete-outfit image", async () => {
     api.post.mockImplementation(async (url: string) => {
       if (url === API_ENDPOINTS.buildYourLook.generate) return { look };
       if (url === API_ENDPOINTS.buildYourLook.shop) {
@@ -101,16 +103,6 @@ describe("BuildLookPage automatic workflow", () => {
           pinCode: null,
           providers: { active: "real", activeProviderId: null, demoMode: false, configured: true, providers: [] },
           checkedAt: "2026-01-01T00:00:00.000Z",
-        };
-      }
-      if (url === API_ENDPOINTS.buildYourLook.completeOutfitImage) {
-        return {
-          status: "not_configured",
-          completeOutfitImage: null,
-          image: null,
-          audience: "men",
-          needsConfig: true,
-          message: "Image provider not configured.",
         };
       }
       return {};
@@ -135,7 +127,7 @@ describe("BuildLookPage automatic workflow", () => {
       const urls = api.post.mock.calls.map((call) => call[0]);
       expect(urls).toContain(API_ENDPOINTS.buildYourLook.generate);
       expect(urls).toContain(API_ENDPOINTS.buildYourLook.shop);
-      expect(urls).toContain(API_ENDPOINTS.buildYourLook.completeOutfitImage);
+      expect(urls).not.toContain(API_ENDPOINTS.buildYourLook.completeOutfitImage);
     });
 
     const shopCall = api.post.mock.calls.find(
@@ -150,14 +142,66 @@ describe("BuildLookPage automatic workflow", () => {
     expect(shopCall?.[1].items[0].query).toContain("men's");
     expect(shopCall?.[1].items[0].query).toContain("cream");
 
-    expect(await screen.findByText("Provider configuration required")).toBeTruthy();
+    expect(screen.queryByText("Provider configuration required")).toBeNull();
+    expect(screen.queryByText("Complete-outfit image unavailable")).toBeNull();
     expect(
       await screen.findByText(
         "Verified men's products are currently unavailable.",
       ),
     ).toBeTruthy();
 
+    for (const store of ["Amazon", "Flipkart", "Ajio", "Meesho", "Myntra"]) {
+      const link = screen.getByRole("link", { name: new RegExp(store, "i") }) as HTMLAnchorElement;
+      expect(link.href).toMatch(/^https:\/\//);
+    }
+
     const searchLink = screen.getByRole("link", { name: /Search products/i }) as HTMLAnchorElement;
     expect(new URL(searchLink.href).searchParams.get("audience")).toBe("men");
+  });
+
+  it("shows external marketplace links for unmatched items in shop matches", async () => {
+    api.post.mockImplementation(async (url: string) => {
+      if (url === API_ENDPOINTS.buildYourLook.generate) return { look };
+      if (url === API_ENDPOINTS.buildYourLook.shop) {
+        return {
+          matches: [
+            {
+              itemId: "item-1",
+              itemName: "Formal shirt",
+              searchQuery: "men's cream formal shirt",
+              status: "no_product",
+              reason: "No verified listing matched.",
+              product: null,
+              alternatives: [],
+              comparison: null,
+              availability: null,
+            },
+          ],
+          source: "api",
+          sourceLabel: "Test",
+          fx: null,
+          budget: null,
+          pinCode: null,
+          providers: { active: "real", activeProviderId: null, demoMode: false, configured: true, providers: [] },
+          checkedAt: "2026-01-01T00:00:00.000Z",
+        };
+      }
+      return {};
+    });
+
+    render(createElement(BuildLookPage));
+
+    fireEvent.click(screen.getByRole("button", { name: "men" }));
+    fireEvent.change(screen.getByLabelText(/Event name/i), {
+      target: { value: "Friends Wedding" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Build My Look/i }));
+
+    expect((await screen.findAllByText("No verified listing matched.")).length).toBeGreaterThan(0);
+    for (const store of ["Amazon", "Flipkart", "Ajio", "Meesho", "Myntra"]) {
+      const link = screen.getByRole("link", { name: new RegExp(store, "i") }) as HTMLAnchorElement;
+      expect(link.href).toMatch(/^https:\/\//);
+      expect(link.href.toLowerCase()).toContain("formal");
+    }
   });
 });

@@ -6,19 +6,15 @@ import type {
   ShopAudience,
   StyleProfile,
 } from "@stylaiize/shared";
-import { BUILD_LOOK_CATEGORIES, GROOMING_CATEGORIES } from "@stylaiize/shared";
-import { z } from "zod";
 import { aiService } from "@/application/services/ai.service";
 import * as memoryService from "./memory.service";
-
-const CATEGORIES = [...BUILD_LOOK_CATEGORIES] as [
-  (typeof BUILD_LOOK_CATEGORIES)[number],
-  ...(typeof BUILD_LOOK_CATEGORIES)[number][],
-];
-const GROOMING_CATEGORY_ENUM = [...GROOMING_CATEGORIES] as [
-  (typeof GROOMING_CATEGORIES)[number],
-  ...(typeof GROOMING_CATEGORIES)[number][],
-];
+import {
+  lookSchema,
+  lookWithoutGroomingSchema,
+  type ParsedGrooming,
+  type ParsedLookBase,
+  type ParsedLookItem,
+} from "./build-look-output.schema";
 
 const BUDGET_LABEL: Record<string, string> = {
   "2000": "up to ₹2,000",
@@ -47,68 +43,6 @@ interface LookPrompt {
 
 type WeatherInfo = NonNullable<LookPrompt["weather"]>;
 
-const lookItemSchema = z
-  .object({
-    id: z.string().trim().min(1).max(120),
-    name: z.string().trim().min(1).max(160),
-    subtitle: z.string().trim().max(200),
-    description: z.string().trim().min(1).max(500),
-    material: z.string().trim().max(120),
-    color: z.string().trim().min(1).max(80),
-    size: z.string().trim().max(40),
-    category: z.enum(CATEGORIES),
-  })
-  .strict();
-
-const groomingItemSchema = z
-  .object({
-    category: z.enum(GROOMING_CATEGORY_ENUM),
-    title: z.string().trim().min(1).max(160),
-    why: z.string().trim().min(1).max(500),
-    tip: z.string().trim().min(1).max(500),
-    estimatedPriceInr: z
-      .number()
-      .finite()
-      .min(0)
-      .max(1_000_000)
-      .optional(),
-  })
-  .strict();
-
-const groomingSchema = z
-  .object({
-    summary: z.string().trim().min(1).max(400),
-    items: z.array(groomingItemSchema).min(4).max(6),
-  })
-  .strict();
-
-const lookBaseSchema = z
-  .object({
-    eventName: z.string().trim().min(1).max(160),
-    styleName: z.string().trim().min(1).max(160),
-    styleMatch: z.number().finite().min(0).max(100),
-    eventMatch: z.number().finite().min(0).max(100),
-    colorCombination: z.string().trim().min(1).max(300),
-    footwear: z.string().trim().min(1).max(300),
-    accessories: z.array(z.string().trim().min(1).max(160)).min(1).max(8),
-    explanation: z.string().trim().min(1).max(1200),
-    weatherNote: z.string().trim().min(1).max(300).nullable().optional(),
-    dressCode: z.string().trim().max(120).nullable().optional(),
-    dressCodeReason: z.string().trim().max(500).nullable().optional(),
-    recommendedColors: z.array(z.string().trim().min(1).max(40)).max(12).default([]),
-    fitGuidance: z.string().trim().max(400).nullable().optional(),
-    accessoryGuidance: z.string().trim().max(400).nullable().optional(),
-    groomingGuidance: z.string().trim().max(400).nullable().optional(),
-    occasionSuitability: z.string().trim().max(400).nullable().optional(),
-    seasonSuitability: z.string().trim().max(400).nullable().optional(),
-    shoppingQueries: z.array(z.string().trim().min(1).max(160)).max(10).default([]),
-    items: z.array(lookItemSchema).min(4).max(7),
-  })
-  .strict();
-
-const lookSchema = lookBaseSchema.extend({ grooming: groomingSchema }).strict();
-const lookWithoutGroomingSchema = lookBaseSchema.strict();
-
 const ITEM_OUTPUT_SCHEMA = {
   id: "string (unique)",
   name: "string (clothing item name/description)",
@@ -116,7 +50,7 @@ const ITEM_OUTPUT_SCHEMA = {
   description: "string (styling guidance for this piece)",
   material: "string",
   color: "string",
-  size: "string (guidance, e.g. regular/tailored/one size)",
+  size: "string (optional short fit note, max 40 characters, e.g. 'Regular fit, relaxed'; never a numbered or lettered garment size and never a sentence)",
   category: "one of upperwear | lowerwear | footwear | accessories",
 };
 
@@ -258,6 +192,7 @@ function baseInstruction(prompt: LookPrompt, focus: string): string {
     "Do NOT include brand, store, rating, imageUrl, price, originalPrice, discount, buyUrl, stock, or availability for any item.",
     "Include at least 4 and at most 7 items: at least one upperwear, one lowerwear, one footwear, and one accessory category item.",
     "Provide colorCombination, footwear direction, accessories direction, and an explanation of the styling choices.",
+    "For each item, size is a short fit note only (under 40 characters, e.g. 'Regular fit, relaxed'). Never state S/M/L, numeric sizes, or a full sentence, and never present a guessed size as fact.",
     hasWeather
       ? "Set weatherNote to a short note explaining how the look suits the provided weather. Do not infer weather beyond the provided context."
       : "Set weatherNote to null. Do not infer weather from date, location, or season.",
@@ -274,9 +209,7 @@ function baseInstruction(prompt: LookPrompt, focus: string): string {
     .join("\n");
 }
 
-type ParsedLookBase = z.infer<typeof lookBaseSchema>;
-
-function normalizeItem(raw: z.infer<typeof lookItemSchema>, index: number): BuildYourLookItem {
+function normalizeItem(raw: ParsedLookItem, index: number): BuildYourLookItem {
   return {
     id: raw.id || `item-${index + 1}`,
     name: raw.name,
@@ -339,7 +272,7 @@ function normalizeLook(raw: ParsedLookBase, prompt: LookPrompt): BuildYourLookDa
   };
 }
 
-function normalizeGrooming(raw: z.infer<typeof groomingSchema>): GroomingPlan {
+function normalizeGrooming(raw: ParsedGrooming): GroomingPlan {
   return {
     items: raw.items.map((item) => {
       const base: GroomingItem = {
@@ -433,7 +366,7 @@ export async function replaceItem(
       context: `Current outfit:\n${currentItemsContext(prompt.currentItems)}`,
       outputSchema: LOOK_OUTPUT_SCHEMA,
     },
-    lookBaseSchema,
+    lookWithoutGroomingSchema,
   );
   return normalizeLook(raw, prompt);
 }
@@ -464,7 +397,7 @@ export async function addItem(
       context: `Current outfit:\n${currentItemsContext(prompt.currentItems)}`,
       outputSchema: LOOK_OUTPUT_SCHEMA,
     },
-    lookBaseSchema,
+    lookWithoutGroomingSchema,
   );
   return normalizeLook(raw, prompt);
 }

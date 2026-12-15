@@ -62,6 +62,37 @@ Copy `apps/api/.env.example` to `apps/api/.env` and `apps/web/.env.example` to `
 | Cloudinary | `CLOUDINARY_*` | Local `uploads/` folder |
 | Virtual try-on | `VTON_SERVICE_URL` (preferred), `VTON_API_URL`, or `VTON_CATVTON_API_URL` | Honest "not configured" state (no fake images) |
 
+### JK Pick local catalogue (approved men's shopping provider)
+
+JK Pick (a separate local store) is wired in as the approved **men's-only**
+shopping provider, so Build Your Look, product search and virtual try-on use its
+real products instead of mocks. The integration is **read-only** — stylAIze never
+writes to the JK Pick database or files.
+
+Primary mode reads the JK Pick MongoDB directly (recommended); `http` mode calls
+the JK Pick Express API instead. Copy `apps/api/.env.example` and set:
+
+```bash
+JKPICK_ENABLED=true
+JKPICK_MODE=mongo
+JKPICK_MONGO_URI=mongodb://localhost:27017
+JKPICK_DB_NAME=asquare-mens-wear
+JKPICK_UPLOADS_DIR=E:/ecom/jk picks/backend/uploads   # absolute path to JK Pick uploads
+JKPICK_STORE_URL=http://localhost:3000
+```
+
+- Relative product images (`/uploads/<file>.jpg`) are served read-only by the API
+  under `JKPICK_UPLOADS_URL_PREFIX` (default `/jkpick-uploads`) and are only
+  returned when the file actually exists or, for remote URLs, returns `image/*`.
+  Products with no verifiable image are dropped — no placeholders.
+- Category → Build Your Look slot mapping: upperwear = shirts/t-shirts/hoodies/
+  jackets/blazers; lowerwear = jeans/trousers/cargo-pants/shorts; footwear =
+  footwear; accessory = belts/watches/wallets/sunglasses/perfumes. `ethnic-wear`,
+  `formal-wear` and `casual-wear` are classified per product.
+- To force this provider: set `SHOPPING_PROVIDER=jkpick`.
+- The legacy `JK_PICKS_*` API variables are still honoured when the `JKPICK_*`
+  ones are unset.
+
 ### AI providers
 
 The AI layer is fully pluggable. The factory resolves the active provider in this order:

@@ -67,7 +67,7 @@ export function ScrollCard({ stage, item, isActive, index }: ScrollCardProps) {
               <span className="rounded-full bg-secondary/60 px-2 py-0.5">{item.material}</span>
             ) : null}
             {item.size ? (
-              <span className="rounded-full bg-secondary/60 px-2 py-0.5">{item.size}</span>
+              <span className="rounded-full bg-secondary/60 px-2 py-0.5">Fit: {item.size}</span>
             ) : null}
             <span className="rounded-full bg-secondary/60 px-2 py-0.5 capitalize">{item.category}</span>
           </div>

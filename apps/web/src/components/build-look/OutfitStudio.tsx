@@ -68,8 +68,8 @@ export function OutfitStudio({
         />
       </div>
       <p className="text-[11px] leading-relaxed text-slate-500">
-        The selected male or female avatar is a licensed styling visualization. Garments are
-        parametric approximations unless a supplied product includes an exact GLB; this is not a
+        The selected avatar is a licensed styling visualization. Garment shells are generated
+        from measured body landmarks and rendered only for verified products; this is not a
         virtual try-on.
       </p>
     </section>

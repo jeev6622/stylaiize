@@ -62,6 +62,28 @@ export function isHttpsUrl(value: string | null | undefined): boolean {
   }
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  return (
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "[::1]" ||
+    hostname === "::1"
+  );
+}
+
+function isDisplayableUrl(value: string | null | undefined): boolean {
+  if (!value) return false;
+  try {
+    const parsed = new URL(value);
+    return (
+      parsed.protocol === "https:" ||
+      (parsed.protocol === "http:" && isLoopbackHost(parsed.hostname))
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function isExactModel3dUrl(value: string | null | undefined): boolean {
   if (!isHttpsUrl(value)) return false;
   return /\.glb(?:[?#]|$)/i.test(value as string);
@@ -80,7 +102,7 @@ export function isVerifiedOutfitProduct(
   if (!Number.isFinite(product.price) || product.price <= 0) return false;
   if (product.currency !== "INR") return false;
   if (!product.priceVerifiedAt || !product.inStock) return false;
-  if (!isHttpsUrl(product.imageUrl) || !isHttpsUrl(product.buyUrl)) return false;
+  if (!isDisplayableUrl(product.imageUrl) || !isDisplayableUrl(product.buyUrl)) return false;
   return product.audience === audience || product.audience === "unisex";
 }
 
@@ -112,7 +134,7 @@ export function resolveGarmentRenderMode(
 ): OutfitGarmentRenderMode {
   if (isExactModel3dUrl(product?.model3dUrl)) return "exact";
   if (slot) return "template";
-  if (isHttpsUrl(product?.imageUrl ?? item.imageUrl)) return "2d";
+  if (isDisplayableUrl(product?.imageUrl ?? item.imageUrl)) return "2d";
   return "template";
 }
 

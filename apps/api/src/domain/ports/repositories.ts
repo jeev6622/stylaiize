@@ -44,7 +44,7 @@ export interface PendingRegistrationRepository {
 }
 
 export interface OTPRepository {
-  create(record: OTPRecord): Promise<void>;
+  create(record: OTPRecord): Promise<OTPRecord>;
   findActive(target: string, purpose: string): Promise<OTPRecord | null>;
   findByTarget(target: string, purpose: string): Promise<OTPRecord | null>;
   incrementAttempts(id: string): Promise<void>;
@@ -203,8 +203,8 @@ export interface CreateTryOnResultInput {
   userId: string;
   provider: VTONProvider;
   category?: string | null;
-  personImage: string;
-  garmentImage: string;
+  personImage?: string | null;
+  garmentImage?: string | null;
   garmentLabel?: string | null;
   resultImage?: string | null;
   mimeType?: string | null;

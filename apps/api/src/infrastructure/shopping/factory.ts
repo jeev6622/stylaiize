@@ -5,6 +5,7 @@ import { MockShoppingProvider } from "./mock-shopping.provider";
 import { LivostyleFeedProvider } from "./livostyle-feed.provider";
 import { AmazonCreatorsProvider } from "./amazon-creators.provider";
 import { FlipkartAffiliateProvider } from "./flipkart-affiliate.provider";
+import { JkPicksCatalogProvider } from "./jk-picks-catalog.provider";
 import { MultiShoppingProvider } from "./multi-provider";
 import { ShoppingNotConfiguredError } from "./errors";
 import type { ShoppingProviderPort, ShoppingProviderStatus } from "./shopping.interface";
@@ -28,6 +29,7 @@ function configuredOfficialProviders(): ShoppingProviderPort[] {
       approvalRequired: true,
     }),
     new RealShoppingProvider(),
+    new JkPicksCatalogProvider(),
   ];
   return providers.filter((provider) => provider.isConfigured);
 }
@@ -51,6 +53,11 @@ function createProvider(): MultiShoppingProvider {
     const flipkart = new FlipkartAffiliateProvider();
     if (!flipkart.isConfigured) throw new ShoppingNotConfiguredError();
     return new MultiShoppingProvider([flipkart]);
+  }
+  if (pinned === "jkpick") {
+    const jkpick = new JkPicksCatalogProvider();
+    if (!jkpick.isConfigured) throw new ShoppingNotConfiguredError();
+    return new MultiShoppingProvider([jkpick]);
   }
   if (pinned === "real") {
     const official = configuredOfficialProviders();
@@ -80,6 +87,7 @@ function resolveActiveProviderId(
   if (active === "none") return null;
   if (pinned === "amazon_in" || pinned === "flipkart") return pinned;
   if (pinned === "livostyle") return "livostyle";
+  if (pinned === "jkpick") return "jk_picks";
 
   const ids = provider?.activeProviderIds ?? [];
   if (ids.length === 0) return null;
@@ -98,14 +106,15 @@ export function shoppingProviderStatus(): ShoppingProviderStatus {
   }
 
   const pinned = env.SHOPPING_PROVIDER;
+  const pinnedProviderId = pinned === "jkpick" ? "jk_picks" : pinned;
   const officialConfigured = configuredOfficialProviders().length > 0;
   const active: ShoppingProviderStatus["active"] =
     pinned === "mock"
       ? "mock"
       : pinned === "real" && !officialConfigured
         ? "none"
-        : pinned === "amazon_in" || pinned === "flipkart"
-          ? configuredOfficialProviders().some((item) => item.id === pinned)
+        : pinned === "amazon_in" || pinned === "flipkart" || pinned === "jkpick"
+          ? configuredOfficialProviders().some((item) => item.id === pinnedProviderId)
             ? "real"
             : "none"
           : "real";

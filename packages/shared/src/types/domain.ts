@@ -694,6 +694,10 @@ export interface BuildYourLookItem {
   brand: string | null;
   material: string;
   color: string;
+  /**
+   * Short AI fit note (e.g. "Regular fit, relaxed").
+   * Never a verified garment size — real sizes only come from a product.
+   */
   size: string;
   price: number;
   originalPrice: number;
@@ -725,6 +729,7 @@ export interface CompleteOutfitImageItemInput {
   category: string;
   color: string;
   material?: string;
+  /** Verified product size when available; never an AI-guessed size. */
   size?: string;
   description?: string;
   productId?: string;
@@ -948,4 +953,55 @@ export interface ProviderStatus {
    */
   shopping: { active: "real" | "mock" | "none"; demoMode: boolean; configured: boolean };
   notification: { active: boolean; demoMode: boolean };
+}
+
+// ---------------------------------------------------------------------------
+// Complete outfit try-on (Build Your Look)
+// ---------------------------------------------------------------------------
+
+export type CompleteOutfitTryOnSlot = "upper_body" | "lower_body" | "dresses";
+
+export interface CompleteOutfitTryOnItemInput {
+  itemId: string;
+  name: string;
+  category: string;
+  productId?: string;
+  garmentImage?: string;
+  color?: string;
+  size?: string;
+}
+
+export interface CompleteOutfitTryOnRequest {
+  personImage: string;
+  eventName: string;
+  style?: string;
+  audience?: ShopAudience;
+  items: CompleteOutfitTryOnItemInput[];
+}
+
+export interface CompleteOutfitTryOnRenderedItem {
+  itemId: string;
+  name: string;
+  category: string;
+  slot: CompleteOutfitTryOnSlot;
+  productId: string | null;
+  productTitle: string;
+  productImageUrl: string | null;
+}
+
+export interface CompleteOutfitTryOnReferenceItem {
+  itemId: string;
+  name: string;
+  category: string;
+  productId: string | null;
+  reason: string;
+}
+
+export interface CompleteOutfitTryOnJob extends VirtualTryOnJob {
+  resultKind: "complete_outfit";
+  generatedItems: CompleteOutfitTryOnRenderedItem[];
+  referenceOnlyItems: CompleteOutfitTryOnReferenceItem[];
+  totalSteps: number;
+  step: number;
+  currentItemLabel?: string | null;
 }

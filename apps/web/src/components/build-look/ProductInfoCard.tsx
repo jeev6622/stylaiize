@@ -58,7 +58,7 @@ export function ProductInfoCard({
               <DetailRow icon={Layers} label="Category" value={item.category} />
               <DetailRow icon={Palette} label="Colour" value={item.color || "Not provided"}
  />
-              <DetailRow icon={Ruler} label="Fit/Size" value={item.size || "Not provided"}
+              <DetailRow icon={Ruler} label="Fit note" value={item.size || "Not provided"}
  />
               <DetailRow icon={Layers} label="Material" value={item.material || "Not provided"}
  />

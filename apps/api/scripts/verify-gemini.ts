@@ -5,15 +5,24 @@
  */
 import { env } from "../src/config/env";
 import { aiProviderStatus, resolveAIProvider } from "../src/infrastructure/ai/factory";
+import { AIProviderError } from "../src/infrastructure/ai/errors";
 
 function log(message: string): void {
   process.stdout.write(`${message}\n`);
+}
+
+function describeError(err: unknown): string {
+  if (err instanceof AIProviderError) {
+    return `${err.kind} (upstream ${err.upstreamStatus ?? "n/a"}, retryable=${err.retryable}): ${err.detail}`;
+  }
+  return err instanceof Error ? err.message : String(err);
 }
 
 async function main(): Promise<void> {
   log("--- Gemini configuration ---");
   log(`AI_PROVIDER: ${JSON.stringify(env.AI_PROVIDER)}`);
   log(`GEMINI_MODEL: ${env.GEMINI_MODEL}`);
+  log(`GEMINI_FALLBACK_MODEL: ${env.GEMINI_FALLBACK_MODEL || "(disabled)"}`);
   log(
     `GEMINI_API_KEY: ${env.GEMINI_API_KEY.trim().length > 0 ? "PRESENT" : "MISSING"}`,
   );
@@ -52,9 +61,7 @@ async function main(): Promise<void> {
     );
   } catch (err) {
     log(`chat() -> FAILED`);
-    log(
-      `actual provider error: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    log(`actual provider error: ${describeError(err)}`);
     process.exitCode = 1;
   }
 
@@ -70,9 +77,7 @@ async function main(): Promise<void> {
     log(`stream() -> SUCCESS chunks text: ${JSON.stringify(streamed.slice(0, 120))}`);
   } catch (err) {
     log(`stream() -> FAILED`);
-    log(
-      `actual provider error: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    log(`actual provider error: ${describeError(err)}`);
     process.exitCode = 1;
   }
 }

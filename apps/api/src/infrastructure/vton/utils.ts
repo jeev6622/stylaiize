@@ -185,14 +185,17 @@ export function normalizeImage(
 export function toVtonCategory(category?: string): VtonCategory | undefined {
   switch (category) {
     case "dress":
+    case "dresses":
       return "dresses";
     case "trousers":
     case "jeans":
     case "skirt":
+    case "lower_body":
       return "lower_body";
     case "shirt":
     case "top":
     case "outerwear":
+    case "upper_body":
       return "upper_body";
     default:
       return undefined;

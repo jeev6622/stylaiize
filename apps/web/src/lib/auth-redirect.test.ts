@@ -4,7 +4,7 @@ import { DEFAULT_POST_LOGIN_URL, getPostLoginRedirect } from "@/lib/auth-redirec
 describe("post-login redirect", () => {
   it("uses the StylAIze homepage by default", () => {
     expect(getPostLoginRedirect(new URLSearchParams())).toBe(DEFAULT_POST_LOGIN_URL);
-    expect(DEFAULT_POST_LOGIN_URL).toBe("https://www.stylaiize.site/");
+    expect(DEFAULT_POST_LOGIN_URL).toBe("/");
   });
 
   it("preserves a safe intended internal page", () => {

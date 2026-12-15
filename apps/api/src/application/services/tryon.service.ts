@@ -1,4 +1,10 @@
-import type { TryOnResultRecord, VirtualTryOnResult, VTONProvider } from "@stylaiize/shared";
+import type {
+  OutfitItem,
+  SavedOutfitSource,
+  TryOnResultRecord,
+  VirtualTryOnResult,
+  VTONProvider,
+} from "@stylaiize/shared";
 import { resolveVtonProvider, vtonProviderStatus } from "@/infrastructure/vton/factory";
 import { NotFoundError } from "@/utils/errors";
 import { logWarn } from "@/utils/logger";
@@ -161,31 +167,51 @@ export async function saveTryOnAsOutfit(input: {
   style?: string | null;
   colors?: string[];
   budget?: number | null;
+  items?: OutfitItem[];
+  source?: SavedOutfitSource;
 }): Promise<{ id: string }> {
   const record = await requireOwnedResult(input.userId, input.resultId);
+  const hasImage = Boolean(record.resultImage || record.sourceUrl);
+  const baseUrl = env.API_PUBLIC_URL.replace(/\/+$/, "");
+  const imageUrl = hasImage
+    ? `${baseUrl}/api/v1/tryon/results/${record.id}/image`
+    : null;
+  const items =
+    input.items && input.items.length > 0
+      ? input.items
+      : [
+          {
+            type: "shirt" as const,
+            name: record.garmentLabel?.trim() || "Garment",
+            brand: null,
+            color: "#888888",
+            price: null,
+            currency: "INR",
+            buyUrl: null,
+            imageUrl: null,
+            reason: "Added from Virtual Try-On.",
+          },
+        ];
+
   const saved = await createSavedOutfit({
     userId: input.userId,
     name: input.name.trim() || "Virtual Try-On",
-    category: (input.category as "casual" | "smart_casual" | "formal" | "party" | "ethnic") ?? "casual",
+    category:
+      (input.category as
+        | "casual"
+        | "smart_casual"
+        | "formal"
+        | "party"
+        | "ethnic") ?? "casual",
     occasion: input.occasion ?? null,
     style: input.style ?? null,
     colors: input.colors ?? [],
     budget: input.budget ?? null,
-      items: [
-        {
-          type: "shirt",
-          name: record.garmentLabel?.trim() || "Garment",
-          brand: null,
-          color: "#888888",
-          price: null,
-          currency: "INR",
-          buyUrl: null,
-          imageUrl: null,
-          reason: "Added from Virtual Try-On.",
-        },
-      ],
-      imageUrl: null,
-      source: "manual",
+    items,
+    imageUrl,
+    source:
+      input.source ??
+      (input.items && input.items.length > 0 ? "build_your_look" : "manual"),
   });
   return { id: saved.id };
 }

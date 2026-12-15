@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  AlertCircle,
   ArrowLeft,
   Eye,
   EyeOff,
@@ -27,6 +28,7 @@ import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ApiError } from "@/lib/api";
 import { redirectAfterLogin } from "@/lib/auth-redirect";
+import { useAuthConfig } from "@/lib/auth-config";
 import { useAuth } from "@/lib/auth";
 
 type LoginMethod = "code" | "password";
@@ -43,7 +45,10 @@ function errorMessage(err: unknown, fallback: string): string {
 
 export function EmailOtpLogin() {
   const { login, sendLoginOtp, loginWithOtp } = useAuth();
+  const { config } = useAuthConfig();
   const searchParams = useSearchParams();
+  const emailCodeUnavailable = config?.emailOtpAvailable === false;
+  const showPhoneCodeUnavailable = config?.mobileOtpAvailable !== true;
 
   const [method, setMethod] = useState<LoginMethod>("code");
   const [codeStep, setCodeStep] = useState<CodeStep>("email");
@@ -163,6 +168,19 @@ export function EmailOtpLogin() {
           </p>
         )}
 
+        {emailCodeUnavailable && (
+          <p
+            role="alert"
+            className="mt-4 flex items-start gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-200"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              Email sign-in codes are temporarily unavailable because email delivery is not
+              configured. Use password sign-in or Google instead.
+            </span>
+          </p>
+        )}
+
         <Tabs value={method} onValueChange={(value) => setMethod(value as LoginMethod)} className="mt-6">
           <TabsList className="w-full">
             <TabsTrigger value="code" className="flex-1 gap-2">
@@ -251,18 +269,20 @@ export function EmailOtpLogin() {
               </form>
             )}
 
-            <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-dashed border-border px-4 py-3">
-              <div className="flex items-center gap-3 text-sm text-muted-foreground">
-                <Smartphone className="h-4 w-4" />
-                <div>
-                  <p className="font-medium text-foreground">Phone code</p>
-                  <p>Available when an SMS provider is approved.</p>
+            {showPhoneCodeUnavailable && (
+              <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-dashed border-border px-4 py-3">
+                <div className="flex items-center gap-3 text-sm text-muted-foreground">
+                  <Smartphone className="h-4 w-4" />
+                  <div>
+                    <p className="font-medium text-foreground">Phone code</p>
+                    <p>SMS verification is not available on this deployment.</p>
+                  </div>
                 </div>
+                <span className="shrink-0 rounded-full bg-secondary px-3 py-1 text-xs text-muted-foreground">
+                  Unavailable
+                </span>
               </div>
-              <span className="shrink-0 rounded-full bg-secondary px-3 py-1 text-xs text-muted-foreground">
-                Unavailable
-              </span>
-            </div>
+            )}
           </TabsContent>
 
           <TabsContent value="password" className="mt-6">
@@ -442,7 +462,7 @@ function PasswordField({
           id="password"
           type={showPassword ? "text" : "password"}
           autoComplete="current-password"
-          placeholder="••••••••"
+          placeholder="Enter your password"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           className="pr-10"
@@ -452,7 +472,8 @@ function PasswordField({
           type="button"
           onClick={() => setShowPassword(!showPassword)}
           className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
-          tabIndex={-1}
+          aria-label={showPassword ? "Hide password" : "Show password"}
+          aria-pressed={showPassword}
         >
           {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
         </button>

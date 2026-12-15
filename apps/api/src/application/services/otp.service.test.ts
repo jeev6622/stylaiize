@@ -151,6 +151,35 @@ describe("email OTP service", () => {
       otpRepository.findActive("user@example.com", "login"),
     ).resolves.toBeNull();
   });
+
+  it("uses the repository-assigned record id when returning otpId and verifying", async () => {
+    const dbAssignedId = "675c1234567890abcdef1234";
+    const originalCreate = otpRepository.create.bind(otpRepository);
+    vi.spyOn(otpRepository, "create").mockImplementationOnce(async (record) =>
+      originalCreate({ ...record, id: dbAssignedId }),
+    );
+
+    const generated = await generateOTP({
+      purpose: "email_verification",
+      email: "User@Example.com",
+      userId: "pending-user-1",
+    });
+
+    expect(generated.otpId).toBe(dbAssignedId);
+
+    const verified = await verifyOTP({
+      target: "user@example.com",
+      code: sentEmailCode(),
+      purpose: "email_verification",
+      expectedUserId: "pending-user-1",
+    });
+
+    expect(verified).toEqual({
+      success: true,
+      userId: "pending-user-1",
+      otpId: dbAssignedId,
+    });
+  });
 });
 
 describe("mobile OTP service", () => {

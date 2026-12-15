@@ -1,4 +1,4 @@
-export const DEFAULT_POST_LOGIN_URL = "https://www.stylaiize.site/";
+export const DEFAULT_POST_LOGIN_URL = "/";
 
 function safeInternalPath(value: string | null | undefined): string | null {
   if (!value) return null;

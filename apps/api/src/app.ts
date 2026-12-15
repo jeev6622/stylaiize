@@ -9,6 +9,7 @@ import { env } from "@/config/env";
 import { apiRateLimiter } from "@/api/middleware/rate-limit";
 import { errorHandler, notFoundHandler } from "@/api/middleware/error.middleware";
 import { resolveCollageCacheDir } from "@/infrastructure/outfit-image/factory";
+import { resolveJkPicksConfig } from "@/infrastructure/shopping/jk-picks.config";
 import { mountV1Router } from "@/api/routes/v1";
 
 export function createApp(): Express {
@@ -65,6 +66,22 @@ export function createApp(): Express {
       },
     }),
   );
+
+  // Serve the local JK Pick product images read-only. The JK Pick project files
+  // are never modified; we only mount its `uploads/` directory.
+  const jkPicksConfig = resolveJkPicksConfig(env);
+  if (jkPicksConfig.uploadsDir) {
+    app.use(
+      jkPicksConfig.uploadsUrlPrefix,
+      express.static(jkPicksConfig.uploadsDir, {
+        maxAge: "7d",
+        setHeaders: (res) => {
+          res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+          res.setHeader("X-Content-Type-Options", "nosniff");
+        },
+      }),
+    );
+  }
 
   app.use(apiRateLimiter);
 

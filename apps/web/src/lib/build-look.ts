@@ -10,13 +10,13 @@ import type { OutfitData, OutfitItem } from "@/components/build-look/types";
  * Vectors are in model space: x = left/right, y = height, z = toward camera.
  */
 const CATEGORY_ANCHORS: Record<string, [number, number, number]> = {
-  upperwear: [-0.4, 1.45, 0.22],
-  lowerwear: [0.0, 0.6, 0.3],
-  footwear: [0.16, 0.02, 0.26],
-  accessories: [-0.5, 1.05, 0.2],
+  upperwear: [-0.32, 1.2, 0.22],
+  lowerwear: [0.18, 0.86, 0.24],
+  footwear: [0.16, 0.06, 0.26],
+  accessories: [-0.34, 1.0, 0.22],
 };
 
-const FALLBACK_ANCHOR: [number, number, number] = [0.32, 1.15, 0.24];
+const FALLBACK_ANCHOR: [number, number, number] = [0.32, 1.1, 0.24];
 
 /**
  * Nudges each hotspot sideways so multiple pieces in the same category do not

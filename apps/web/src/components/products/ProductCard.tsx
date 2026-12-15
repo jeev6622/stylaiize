@@ -66,6 +66,16 @@ export function ProductCard({ product, demoMode = false }: ProductCardProps) {
             : "Price unavailable in INR"}
       </p>
 
+      <span
+        className={`mt-2 inline-flex w-fit items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+          product.inStock
+            ? "border-emerald-300/30 bg-emerald-300/10 text-emerald-100"
+            : "border-rose-300/30 bg-rose-300/10 text-rose-100"
+        }`}
+      >
+        {product.inStock ? "In stock" : "Out of stock"}
+      </span>
+
       <div className="mt-auto pt-4">
         {buyUrl ? (
           <a

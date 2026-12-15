@@ -9,7 +9,7 @@ import {
 } from "@stylaiize/shared";
 import { groomingPlanSchema } from "./grooming.schema";
 
-const OutfitItemSchema = z.object({
+export const OutfitItemSchema = z.object({
   type: z.enum(OUTFIT_ITEM_TYPES),
   name: z.string().min(1).max(160),
   brand: z.string().nullable().optional(),

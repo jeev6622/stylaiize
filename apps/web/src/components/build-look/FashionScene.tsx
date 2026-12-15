@@ -11,19 +11,17 @@ import {
 import { Canvas } from "@react-three/fiber";
 import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import { RotateCw } from "lucide-react";
+import { RotateCw, RefreshCw } from "lucide-react";
 import { FashionModel } from "./FashionModel";
 import { FashionHotspot } from "./FashionHotspot";
 import {
-  FASHION_MODEL_ACCEPTED_LICENSES,
-  FASHION_MODEL_LICENSE_FILE,
-  FASHION_MODEL_LICENSE_FORMAT,
-  FASHION_MODEL_REQUIREMENTS,
   getFashionModelAsset,
   type FashionModelId,
   type FashionView,
 } from "./fashion-model-catalog";
 import { useFashionModels, type FashionModelState } from "./useFashionModels";
+import type { AvatarLandmarks } from "./avatar/geometry/landmarks";
+import type { MeshData } from "./avatar/geometry/mesh-data";
 import type { OutfitGarmentSlot, OutfitPiece } from "./types";
 
 interface FashionSceneProps {
@@ -62,41 +60,37 @@ function useMediaQuery(query: string): boolean {
 }
 
 function statusCopy(state: FashionModelState): { title: string; detail: string } {
-  const acceptedLicenses = FASHION_MODEL_ACCEPTED_LICENSES.join(" or ");
-
   switch (state.status) {
     case "checking":
       return {
-        title: "Checking licensed fashion model",
-        detail: `Verifying ${state.asset.fileName} and its licence record in ${FASHION_MODEL_LICENSE_FILE}.`,
-      };
-    case "license-unverified":
-      return {
-        title: "Licensed human model is not configured",
-        detail: `Add ${state.asset.fileName} and a matching ${FASHION_MODEL_LICENSE_FILE} entry using: ${FASHION_MODEL_LICENSE_FORMAT}. Accepted licences: ${acceptedLicenses}. No primitive substitute will be rendered.`,
+        title: "Checking the avatar",
+        detail: `Verifying ${state.asset.fileName}.`,
       };
     case "missing":
       return {
-        title: "Realistic human model is not provisioned",
-        detail: `Missing ${state.asset.path}. No primitive substitute will be rendered.`,
+        title: "Avatar is not provisioned",
+        detail: `Missing ${state.asset.path}. Run \`npm run verify:models\` to check the bundled assets.`,
       };
     case "loading":
       return {
-        title: "Loading fashion model",
-        detail: "Preparing licensed geometry, PBR materials, and textures.",
+        title: "Loading the avatar",
+        detail: "Preparing the body geometry and measuring landmarks.",
       };
     case "error":
       return {
-        title: "Model validation failed",
-        detail: state.error ?? "The GLB could not be loaded with its required textures.",
+        title: "Avatar could not be loaded",
+        detail: state.error ?? "The GLB could not be loaded.",
       };
     default:
-      return { title: "Model unavailable", detail: state.asset.path };
+      return { title: "Avatar unavailable", detail: state.asset.path };
   }
 }
 
 function SceneContent({
   scene,
+  bodyGeometry,
+  landmarks,
+  fittable,
   view,
   highlightCategories,
   activeItemId,
@@ -109,6 +103,9 @@ function SceneContent({
   controlsEnabled,
 }: {
   scene: NonNullable<FashionModelState["scene"]>;
+  bodyGeometry: MeshData | null;
+  landmarks: AvatarLandmarks | null;
+  fittable: boolean;
   view: FashionView;
   highlightCategories: string[];
   activeItemId: string | null;
@@ -178,11 +175,14 @@ function SceneContent({
 
       <FashionModel
         scene={scene}
+        bodyGeometry={bodyGeometry}
+        landmarks={landmarks}
+        fittable={fittable}
         view={view}
-        highlightCategories={highlightCategories}
         pieces={pieces}
         activePieceId={activeItemId}
         selectedSlot={selectedSlot}
+        onSelectPiece={onHotspotClick}
       />
 
       <ContactShadows
@@ -202,8 +202,8 @@ function SceneContent({
           label={piece.name}
           subtitle={
             piece.product
-              ? `${piece.product.brand ?? piece.product.store} · ${piece.product.currency} ${piece.product.price.toLocaleString("en-IN")}`
-              : "3D approximation"
+              ? `${piece.product.brand ?? piece.product.store} - ${piece.product.currency} ${piece.product.price.toLocaleString("en-IN")}`
+              : "No verified product"
           }
           hasProduct={Boolean(piece.product)}
           isActive={activeItemId === piece.id}
@@ -275,6 +275,7 @@ export function FashionScene({
   }, []);
 
   if (!isReady || !state.scene) {
+    const canRetry = state.status === "error" || state.status === "missing";
     return (
       <div className="flex min-h-[360px] w-full items-center justify-center p-6">
         <div className="max-w-lg rounded-2xl border border-white/10 bg-slate-950/70 p-6 text-center">
@@ -285,15 +286,18 @@ export function FashionScene({
           />
           <h3 className="text-base font-semibold text-white">{copy.title}</h3>
           <p className="mt-2 text-xs leading-relaxed text-slate-300">{copy.detail}</p>
-          {state.status === "license-unverified" && (
-            <ul className="mt-3 space-y-1 text-left text-[11px] leading-relaxed text-slate-400">
-              {FASHION_MODEL_REQUIREMENTS.map((requirement) => (
-                <li key={requirement}>- {requirement}</li>
-              ))}
-            </ul>
-          )}
-          {state.issues.length > 0 && state.status !== "license-unverified" && (
+          {state.status !== "loading" && state.status !== "checking" && state.issues.length > 0 && (
             <p className="mt-3 text-[11px] text-amber-200/80">{state.issues.join(" ")}</p>
+          )}
+          {canRetry && (
+            <button
+              type="button"
+              onClick={state.retry}
+              className="mx-auto mt-4 inline-flex items-center gap-2 rounded-full border border-cyan-300/40 bg-cyan-400/10 px-4 py-1.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-400/20"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </button>
           )}
         </div>
       </div>
@@ -400,6 +404,9 @@ export function FashionScene({
         >
           <SceneContent
             scene={state.scene}
+            bodyGeometry={state.bodyGeometry}
+            landmarks={state.landmarks}
+            fittable={state.fittable}
             view={view}
             highlightCategories={highlightCategories}
             activeItemId={activeItemId}
@@ -415,15 +422,30 @@ export function FashionScene({
       </div>
 
       <div className="space-y-1 border-t border-white/5 bg-slate-950/40 px-4 py-3 text-[11px] leading-relaxed text-slate-400">
-        <p>{controlsEnabled ? "Drag to rotate. Pinch or scroll to zoom." : "Model view locked for page scrolling."}</p>
-        <p className="text-amber-200/80">
-          3D preview uses parametric garment approximations or exact product GLBs when supplied.
+        <p>
+          {controlsEnabled
+            ? "Drag to rotate. Pinch or scroll to zoom."
+            : "Model view locked for page scrolling."}
         </p>
-        {state.license && (
-          <p>
-            Avatar asset: {state.asset.label} - {state.license.identifier}
+        {state.fittable ? (
+          <p className="text-amber-200/80">
+            Garments are generated from measured body landmarks and shown only for verified
+            products.
           </p>
+        ) : (
+          <p className="text-amber-200/80">{state.asset.note}</p>
         )}
+        <p>
+          Avatar: {state.title} by {state.license.holder} - {state.license.identifier}.{" "}
+          <a
+            href={state.license.source}
+            target="_blank"
+            rel="noreferrer"
+            className="underline decoration-white/20 underline-offset-2 hover:text-white"
+          >
+            Source
+          </a>
+        </p>
       </div>
     </div>
   );

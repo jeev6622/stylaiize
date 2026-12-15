@@ -1,16 +1,115 @@
 "use client";
 
-import { AlertTriangle } from "lucide-react";
-import type { BuildLookShopResult } from "@stylaiize/shared";
+import { AlertTriangle, ExternalLink } from "lucide-react";
+import type { BuildLookShopResult, ShopAudience } from "@stylaiize/shared";
 import { ProductCard } from "@/components/products/ProductCard";
+import { marketplaceSearchLinks } from "@/lib/utils";
+import type { OutfitItem } from "./types";
 
 interface OutfitShoppingListProps {
   result: BuildLookShopResult | null;
+  items?: OutfitItem[];
+  audience?: ShopAudience;
   notice?: string | null;
+  activeItemId?: string | null;
+  onSelect?: (itemId: string) => void;
 }
 
-export function OutfitShoppingList({ result, notice }: OutfitShoppingListProps) {
-  if (!result) {
+function buildFallbackQuery(
+  itemName: string,
+  searchQuery?: string | null,
+  audience?: ShopAudience,
+  color?: string | null,
+): string {
+  const base = itemName.trim();
+  const normalizedBase = base.toLowerCase();
+  const parts: string[] = [];
+
+  const inferredAudience =
+    audience === "men" || audience === "women"
+      ? audience === "men"
+        ? "men's"
+        : "women's"
+      : searchQuery?.toLowerCase().startsWith("men's ")
+        ? "men's"
+        : searchQuery?.toLowerCase().startsWith("women's ")
+          ? "women's"
+          : "";
+
+  if (inferredAudience && !/\b(men|men's|women|women's|unisex)\b/i.test(normalizedBase)) {
+    parts.push(inferredAudience);
+  }
+  const cleanColor = color?.trim();
+  if (cleanColor && !normalizedBase.includes(cleanColor.toLowerCase())) {
+    parts.push(cleanColor);
+  }
+  if (base) parts.push(base);
+
+  return parts.join(" ").trim() || searchQuery?.trim() || "";
+}
+
+function ExternalMarketplaceCard({
+  query,
+  reason,
+}: {
+  query: string;
+  reason?: string | null;
+}) {
+  const links = marketplaceSearchLinks(query);
+
+  return (
+    <div className="flex h-full min-h-[180px] flex-col justify-between rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+      <div>
+        <p className="text-xs font-medium text-slate-200">Find this piece online</p>
+        <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+          {reason || "No verified in-app listing found. Search this item directly on:"}
+        </p>
+      </div>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        {links.map((link) => (
+          <a
+            key={link.store}
+            href={link.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(event) => event.stopPropagation()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-300/30 bg-cyan-300/10 px-3 py-1.5 text-xs font-semibold text-cyan-100 transition-colors hover:bg-cyan-300/20"
+          >
+            {link.store}
+            <ExternalLink className="h-3 w-3" />
+          </a>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function OutfitShoppingList({
+  result,
+  items = [],
+  audience = "all",
+  notice,
+  activeItemId = null,
+  onSelect,
+}: OutfitShoppingListProps) {
+  const itemsById = new Map(items.map((item) => [item.id, item]));
+  const displayMatches =
+    result && result.matches.length > 0
+      ? result.matches
+      : items.map((item) => ({
+          itemId: item.id,
+          itemName: item.name,
+          searchQuery: buildFallbackQuery(item.name, null, audience, item.color),
+          status: "no_product" as const,
+          reason: null,
+          product: null,
+          alternatives: [],
+          comparison: null,
+          availability: null,
+        }));
+
+  if (displayMatches.length === 0) {
     return (
       <section className="rounded-3xl border border-white/10 bg-slate-950/60 p-6 backdrop-blur-xl">
         <h2 className="text-lg font-semibold text-white">Shopping list</h2>
@@ -38,27 +137,34 @@ export function OutfitShoppingList({ result, notice }: OutfitShoppingListProps) 
       ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {result.matches.map((match) => (
-          <div key={match.itemId} className="space-y-2">
-            <p className="truncate text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {match.itemName}
-            </p>
-            {match.product ? (
-              <ProductCard product={match.product} />
-            ) : (
-              <div className="flex min-h-[180px] items-center justify-center rounded-2xl border border-dashed border-white/10 px-4 text-center">
-                <p className="text-xs text-slate-400">
-                  No verified product available for this item.
-                  {match.reason ? (
-                    <span className="mt-2 block text-[11px] leading-relaxed text-slate-500">
-                      {match.reason}
-                    </span>
-                  ) : null}
-                </p>
-              </div>
-            )}
-          </div>
-        ))}
+        {displayMatches.map((match) => {
+          const isActive = activeItemId === match.itemId;
+          const item = itemsById.get(match.itemId);
+          const fallbackQuery = buildFallbackQuery(
+            match.itemName,
+            match.searchQuery,
+            audience,
+            item?.color,
+          );
+          return (
+            <div
+              key={match.itemId}
+              onClick={() => onSelect?.(match.itemId)}
+              className={`cursor-pointer space-y-2 rounded-2xl p-1 transition-colors ${
+                isActive ? "bg-cyan-400/10 ring-1 ring-cyan-300/40" : "hover:bg-white/[0.03]"
+              }`}
+            >
+              <p className="truncate px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                {match.itemName}
+              </p>
+              {match.product ? (
+                <ProductCard product={match.product} />
+              ) : (
+                <ExternalMarketplaceCard query={fallbackQuery} reason={match.reason} />
+              )}
+            </div>
+          );
+        })}
       </div>
     </section>
   );

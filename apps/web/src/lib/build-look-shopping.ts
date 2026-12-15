@@ -137,7 +137,7 @@ export function buildCompleteOutfitImageRequestPayload(
         material: clean(
           (item as BuildYourLookData["items"][number] & { material?: string | null }).material,
         ) || undefined,
-        size: clean(product?.sizes?.[0]) || clean(item.size) || undefined,
+        size: clean(product?.sizes?.[0]) || undefined,
         description: clean(item.description) || undefined,
         productId: product?.id,
         imageUrl: product?.imageUrl ?? null,

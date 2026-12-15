@@ -122,8 +122,14 @@ export const resetPasswordSchema = z
   });
 
 export const forgotEmailSchema = z.object({
-  countryCode: z.string().regex(/^\+\d{1,4}$/, "Country code must start with + and contain 1-4 digits."),
-  mobile: z.string().regex(/^\d{6,15}$/, "Mobile number must be 6-15 digits."),
+  countryCode: z.literal("+91", {
+    errorMap: () => ({ message: "Only Indian +91 mobile numbers are supported." }),
+  }),
+  mobile: indianMobile,
+});
+
+export const forgotEmailVerifySchema = forgotEmailSchema.extend({
+  code: z.string().regex(/^\d{6}$/, "OTP code must be exactly 6 digits."),
 });
 
 export type RegisterInput = z.infer<typeof registerSchema>;
@@ -140,3 +146,4 @@ export type VerifyOtpInput = z.infer<typeof verifyOtpSchema>;
 export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type ForgotEmailInput = z.infer<typeof forgotEmailSchema>;
+export type ForgotEmailVerifyInput = z.infer<typeof forgotEmailVerifySchema>;

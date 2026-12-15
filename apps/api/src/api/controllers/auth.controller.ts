@@ -24,6 +24,7 @@ import type {
   ForgotPasswordInput,
   ResetPasswordInput,
   ForgotEmailInput,
+  ForgotEmailVerifyInput,
 } from "@/api/validators/auth.schema";
 
 /**
@@ -38,7 +39,9 @@ export const authConfigController = asyncHandler(async (_req: Request, res: Resp
     mobileLogin: true,
     emailOtpAvailable: emailProviderStatus().active,
     mobileOtpAvailable: smsProviderStatus().active,
-    registrationAvailable: emailProviderStatus().active && smsProviderStatus().active,
+    // Email verification alone is enough to register; mobile verification is
+    // an optional extra shown only when an SMS provider is configured.
+    registrationAvailable: emailProviderStatus().active,
     passwordLoginAvailable: true,
     googleLogin: isGoogleAuthConfigured,
     demoMode: !isGoogleAuthConfigured,
@@ -165,7 +168,13 @@ export const resetPasswordController = asyncHandler(async (req: Request, res: Re
 
 export const forgotEmailController = asyncHandler(async (req: Request, res: Response) => {
   const { countryCode, mobile } = req.body as ForgotEmailInput;
-  const result = await authService.forgotEmail(countryCode, mobile);
+  const result = await authService.startForgotEmail(countryCode, mobile);
+  ok(res, result);
+});
+
+export const verifyForgotEmailController = asyncHandler(async (req: Request, res: Response) => {
+  const { countryCode, mobile, code } = req.body as ForgotEmailVerifyInput;
+  const result = await authService.verifyForgotEmail(countryCode, mobile, code);
   ok(res, result);
 });
 

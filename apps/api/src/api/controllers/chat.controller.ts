@@ -91,6 +91,15 @@ export const sendMessageController = asyncHandler(async (req: Request, res: Resp
     throw new NotFoundError("Conversation not found.");
   }
 
+  // Idempotency for retries/reloads where the client did not receive the
+  // conversation id: locate the conversation that already owns this message.
+  if (!conversation && userId && input.clientMessageId) {
+    const owned = await repo.findByUserId(userId);
+    conversation =
+      owned.find((c) => c.messages.some((m) => m.id === input.clientMessageId)) ?? null;
+    if (conversation) conversationId = conversation.id;
+  }
+
   if (!conversation) {
     const title = input.content.length > 60
       ? `${input.content.slice(0, 57)}...`
@@ -99,17 +108,56 @@ export const sendMessageController = asyncHandler(async (req: Request, res: Resp
     conversationId = conversation.id;
   }
 
-  const userMessage: ChatMessage = {
-    id: randomUUID(),
-    role: "user",
-    content: input.content,
-    context: {},
-    images: input.images ?? [],
-    createdAt: new Date().toISOString(),
-  };
+  const clientMessageId = input.clientMessageId ?? randomUUID();
+  let userMessage = conversation.messages.find((m) => m.id === clientMessageId);
 
-  conversation.messages.push(userMessage);
-  await repo.update(conversationId!, { messages: conversation.messages });
+  if (userMessage) {
+    const index = conversation.messages.indexOf(userMessage);
+    const reply = conversation.messages[index + 1];
+    // A previous attempt already completed: replay it instead of generating a
+    // second copy or appending the user turn twice.
+    if (reply?.role === "assistant" && reply.content && reply.context?.incomplete !== true) {
+      if (stream) {
+        res.setHeader("Content-Type", "text/event-stream");
+        res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("Connection", "keep-alive");
+        res.setHeader("X-Accel-Buffering", "no");
+        res.setHeader("X-Conversation-Id", conversationId!);
+        res.setHeader("X-User-Message-Id", userMessage.id);
+        res.setHeader("X-Assistant-Message-Id", reply.id);
+        res.flushHeaders();
+        res.write(
+          `data: ${JSON.stringify({
+            type: "done",
+            conversationId: conversationId!,
+            userMessageId: userMessage.id,
+            assistantMessageId: reply.id,
+            message: reply,
+          })}\n\n`,
+        );
+        res.end();
+      } else {
+        ok(res, { conversationId, message: reply });
+      }
+      return;
+    }
+    // A partial reply from a failed attempt should be replaced, not duplicated.
+    if (reply?.role === "assistant" && reply.context?.incomplete === true) {
+      conversation.messages.splice(index + 1, 1);
+      await repo.update(conversationId!, { messages: conversation.messages });
+    }
+  } else {
+    userMessage = {
+      id: clientMessageId,
+      role: "user",
+      content: input.content,
+      context: {},
+      images: input.images ?? [],
+      createdAt: new Date().toISOString(),
+    };
+    conversation.messages.push(userMessage);
+    await repo.update(conversationId!, { messages: conversation.messages });
+  }
 
   // Bound the history sent to the model: only the most recent turns matter for
   // style continuity, and unbounded history blows the context window/cost.
@@ -138,52 +186,107 @@ export const sendMessageController = asyncHandler(async (req: Request, res: Resp
   const aiImages = userMessage.images;
 
   if (stream) {
+    // The assistant id is created before generation so the client can reconcile
+    // the messages from `done`/`error` and the transcript headers even if the
+    // stream fails halfway.
+    const assistantMessageId = randomUUID();
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
     res.setHeader("Connection", "keep-alive");
     res.setHeader("X-Accel-Buffering", "no");
     res.setHeader("X-Conversation-Id", conversationId!);
+    res.setHeader("X-User-Message-Id", userMessage.id);
+    res.setHeader("X-Assistant-Message-Id", assistantMessageId);
     res.flushHeaders();
 
     let fullText = "";
-    // The client may hang up mid-stream. Persist whatever was produced so the
-    // reply is not lost, and stop writing to a closed socket.
+    let persistedAssistant: ChatMessage | null = null;
+    let streamError: { message: string; code: string; status: number } | null = null;
+
+    // The client may hang up mid-stream. Abort the upstream provider so its
+    // fetch/reader is released; persist whatever was produced so the reply is
+    // not lost.
+    const upstream = new AbortController();
     let clientGone = false;
     const onClose = () => {
-      clientGone = true;
+      if (!res.writableEnded) {
+        clientGone = true;
+        upstream.abort();
+      }
     };
     res.on("close", onClose);
 
     try {
-      for await (const chunk of aiService.chatStream({ messages: aiMessages, images: aiImages })) {
+      for await (const chunk of aiService.chatStream({
+        messages: aiMessages,
+        images: aiImages,
+        signal: upstream.signal,
+      })) {
         if (clientGone) break;
         fullText = chunk.fullText;
         res.write(`data: ${JSON.stringify({ type: "token", content: chunk.delta })}\n\n`);
       }
-
-      if (!clientGone) {
-        res.write(`data: ${JSON.stringify({ type: "done", conversationId: conversationId! })}\n\n`);
-      }
     } catch (err) {
       logError("AI chat generation failed (stream)", err instanceof Error ? err : new Error(String(err)));
       if (!clientGone) {
-        // Surface the real reason instead of a generic failure string.
-        const message =
-          err instanceof AppError ? err.message : "Failed to generate a response. Please try again.";
-        res.write(`data: ${JSON.stringify({ type: "error", message })}\n\n`);
+        // The message is already user-safe (AppError) or a generic fallback.
+        // Never forward raw provider payloads or stack traces.
+        streamError =
+          err instanceof AppError
+            ? { message: err.message, code: err.code, status: err.statusCode }
+            : {
+                message: "Failed to generate a response. Please try again.",
+                code: "AI_UNAVAILABLE",
+                status: 503,
+              };
       }
     } finally {
       res.off("close", onClose);
+
+      // A partial answer is a real, usable transcript entry. Persist it with
+      // the pre-generated id so a retry/reload reconciles instead of
+      // duplicating. Empty responses are never persisted.
       if (fullText) {
-        conversation.messages.push({
-          id: randomUUID(),
+        persistedAssistant = {
+          id: assistantMessageId,
           role: "assistant",
           content: fullText,
-          context: {},
+          context:
+            streamError || clientGone
+              ? { incomplete: true, errorCode: streamError?.code ?? "AI_DISCONNECTED" }
+              : {},
           images: [],
           createdAt: new Date().toISOString(),
-        });
+        };
+        conversation.messages.push(persistedAssistant);
         await repo.update(conversationId!, { messages: conversation.messages });
+      }
+
+      if (!clientGone && !upstream.signal.aborted) {
+        if (streamError) {
+          res.write(
+            `data: ${JSON.stringify({
+              type: "error",
+              ...streamError,
+              conversationId: conversationId!,
+              userMessageId: userMessage.id,
+              assistantMessageId,
+              message: persistedAssistant ?? undefined,
+            })}\n\n`,
+          );
+        } else {
+          // `done` is emitted only after generation finished and the transcript
+          // was persisted, so the client can trust it as the authoritative id.
+          res.write(
+            `data: ${JSON.stringify({
+              type: "done",
+              conversationId: conversationId!,
+              userMessageId: userMessage.id,
+              assistantMessageId,
+              message: persistedAssistant ?? undefined,
+            })}\n\n`,
+          );
+        }
       }
       if (!res.writableEnded) res.end();
     }

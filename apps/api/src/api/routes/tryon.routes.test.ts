@@ -211,6 +211,68 @@ describe("POST /api/v1/tryon/jobs", () => {
   });
 });
 
+describe("POST /api/v1/tryon/outfit/jobs", () => {
+  it("renders an outfit item using an uploaded inline garmentImage without a DB productId", async () => {
+    env.VTON_SERVICE_URL = new URL(env.VTON_API_URL).origin;
+    asyncJobPolls = 0;
+    receivedBody = null;
+
+    try {
+      const personImage = `data:image/png;base64,${Buffer.from("person").toString("base64")}`;
+      const garmentImage = `data:image/png;base64,${Buffer.from("uploaded-shirt").toString("base64")}`;
+
+      const created = await request(app)
+        .post("/api/v1/tryon/outfit/jobs")
+        .set(auth())
+        .send({
+          personImage,
+          eventName: "Wedding",
+          style: "modern",
+          audience: "men",
+          items: [
+            {
+              itemId: "item-1",
+              name: "Cream Linen Shirt",
+              category: "upperwear",
+              garmentImage,
+              color: "Cream",
+            },
+          ],
+        });
+
+      expect(created.status).toBe(200);
+      expect(created.body.data.status).toBe("queued");
+      expect(created.body.data.generatedItems).toHaveLength(1);
+      expect(created.body.data.generatedItems[0]).toMatchObject({
+        itemId: "item-1",
+        slot: "upper_body",
+        productId: null,
+      });
+
+      const jobId = created.body.data.id as string;
+      let current = created.body.data;
+      for (let i = 0; i < 100; i += 1) {
+        await delay(25);
+        const polled = await request(app)
+          .get(`/api/v1/tryon/jobs/${jobId}`)
+          .set(auth());
+        expect(polled.status).toBe(200);
+        current = polled.body.data;
+        if (current.status === "succeeded" || current.status === "failed") break;
+      }
+
+      expect(current.status).toBe("succeeded");
+      expect(receivedBody).toMatchObject({
+        human_image: Buffer.from("person").toString("base64"),
+        garment_image: Buffer.from("uploaded-shirt").toString("base64"),
+        category: "upper_body",
+      });
+    } finally {
+      env.VTON_SERVICE_URL = "";
+    }
+  });
+});
+
 describe("POST /api/v1/tryon", () => {
   it("forwards the real provider request and serves the stored image", async () => {
     const personImage = `data:image/png;base64,${Buffer.from("person").toString("base64")}`;

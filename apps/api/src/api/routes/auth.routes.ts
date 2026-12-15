@@ -21,6 +21,7 @@ import {
   forgotPasswordController,
   resetPasswordController,
   forgotEmailController,
+  verifyForgotEmailController,
 } from "../controllers/auth.controller";
 import {
   loginSchema,
@@ -37,6 +38,7 @@ import {
   forgotPasswordSchema,
   resetPasswordSchema,
   forgotEmailSchema,
+  forgotEmailVerifySchema,
 } from "../validators/auth.schema";
 
 const router = Router();
@@ -78,5 +80,11 @@ router.post(
 router.post("/forgot-password", recoveryRateLimiter, validate(forgotPasswordSchema), forgotPasswordController);
 router.post("/reset-password", recoveryRateLimiter, validate(resetPasswordSchema), resetPasswordController);
 router.post("/forgot-email", recoveryRateLimiter, validate(forgotEmailSchema), forgotEmailController);
+router.post(
+  "/forgot-email/verify",
+  recoveryRateLimiter,
+  validate(forgotEmailVerifySchema),
+  verifyForgotEmailController,
+);
 
 export default router;

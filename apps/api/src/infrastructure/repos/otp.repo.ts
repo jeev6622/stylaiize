@@ -46,8 +46,8 @@ function activeIdQuery(id: string, ownerId?: string): OTPQuery {
 }
 
 export class MongoOTPRepository implements OTPRepository {
-  async create(record: OTPRecord): Promise<void> {
-    await OTPModel.create({
+  async create(record: OTPRecord): Promise<OTPRecord> {
+    const doc = await OTPModel.create({
       target: record.target ?? null,
       userId: record.userId,
       email: record.email,
@@ -61,6 +61,7 @@ export class MongoOTPRepository implements OTPRepository {
       usedAt: record.usedAt ? new Date(record.usedAt) : null,
       createdAt: new Date(record.createdAt),
     });
+    return toOTPRecord(doc as OTPDocument & { _id: unknown });
   }
 
   async findActive(target: string, purpose: string): Promise<OTPRecord | null> {

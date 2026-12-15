@@ -1,6 +1,11 @@
 import { z } from "zod";
-import { OUTFIT_ITEM_TYPES } from "@stylaiize/shared";
+import {
+  OUTFIT_ITEM_TYPES,
+  SAVED_OUTFIT_SOURCES,
+  SHOP_AUDIENCES,
+} from "@stylaiize/shared";
 import { env } from "@/config/env";
+import { OutfitItemSchema } from "./saved-outfit.schema";
 
 const MAX_IMAGE_CHARS = Math.ceil((env.VTON_MAX_IMAGE_BYTES * 4) / 3) + 64;
 
@@ -26,6 +31,37 @@ export const tryOnSchema = z.object({
 
 export type TryOnSchemaInput = z.infer<typeof tryOnSchema>;
 
+const completeOutfitItemSchema = z
+  .object({
+    itemId: z.string().trim().min(1).max(120),
+    name: z.string().trim().min(1).max(160),
+    category: z.string().trim().min(1).max(80),
+    productId: z.string().trim().min(1).max(240).optional(),
+    garmentImage: inlineImage("A garment photo").optional(),
+    color: z.string().trim().max(60).optional(),
+    size: z.string().trim().max(40).optional(),
+  })
+  .strict()
+  .refine(
+    (item) => Boolean(item.productId || item.garmentImage),
+    "Each outfit item must include a productId or a garmentImage.",
+  );
+
+export const completeOutfitTryOnSchema = z
+  .object({
+    personImage: inlineImage("A person photo"),
+    eventName: z.string().trim().min(1, "Event name is required.").max(160),
+    style: z.string().trim().max(120).optional(),
+    audience: z.enum(SHOP_AUDIENCES).optional(),
+    items: z
+      .array(completeOutfitItemSchema)
+      .min(1, "At least one outfit item is required.")
+      .max(8, "Too many outfit items were selected."),
+  })
+  .strict();
+
+export type CompleteOutfitTryOnSchemaInput = z.infer<typeof completeOutfitTryOnSchema>;
+
 export const saveTryOnSchema = z.object({
   resultId: z.string().trim().min(1, "Result id is required."),
 });
@@ -38,6 +74,8 @@ export const saveTryOnAsOutfitSchema = z.object({
   style: z.string().trim().max(120).nullable().optional(),
   colors: z.array(z.string().trim().max(60)).max(20).optional(),
   budget: z.number().min(0).nullable().optional(),
+  items: z.array(OutfitItemSchema).min(1).max(20).optional(),
+  source: z.enum(SAVED_OUTFIT_SOURCES).optional(),
 });
 
 export const saveTryOnToWardrobeSchema = z.object({

@@ -1,8 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { User } from "@stylaiize/shared";
+import { normalizeIndianMobile } from "@stylaiize/shared";
 import { env } from "@/config/env";
 import { isGoogleAuthConfigured } from "@/config/features";
 import { emailProviderStatus } from "@/infrastructure/email/factory";
+import { smsProviderStatus } from "@/infrastructure/sms/factory";
 import { userRepository } from "@/infrastructure/repos/user.repo";
 import { refreshTokenRepository } from "@/infrastructure/repos/refresh-token.repo";
 import {
@@ -281,15 +283,66 @@ export async function resetPassword(
   return { success: true };
 }
 
-export async function forgotEmail(
+/**
+ * Starts the "forgot email" recovery flow.
+ *
+ * A code is sent to the supplied mobile number regardless of whether an
+ * account exists, so the response cannot be used to discover which numbers
+ * are registered. The masked email is only returned after the caller proves
+ * ownership of the number by verifying that code.
+ */
+export async function startForgotEmail(
   countryCode: string,
   mobile: string,
-): Promise<{ success: boolean; maskedEmail?: string }> {
-  const user = await userRepository().findByMobile(countryCode, mobile);
-  if (user) {
-    return { success: true, maskedEmail: maskEmail(user.email) };
+): Promise<{ success: true }> {
+  if (!smsProviderStatus().active) {
+    throw new ServiceUnavailableError(
+      "Phone verification is temporarily unavailable because SMS delivery is not configured.",
+      "SMS_DELIVERY_UNAVAILABLE",
+    );
   }
+
+  const normalized = normalizeIndianMobile(mobile);
+  if (!normalized) {
+    throw new BadRequestError(
+      "Enter a valid 10-digit Indian mobile number.",
+      "INVALID_MOBILE",
+    );
+  }
+
+  // Looking the account up here only lets us attach the OTP to the user; the
+  // response and delivery behaviour stay identical for unknown numbers.
+  const user = await userRepository().findByMobile(countryCode, normalized);
+  await generateOTP({
+    purpose: "forgot_email",
+    userId: user?.id,
+    mobile: normalized,
+    countryCode,
+  });
   return { success: true };
+}
+
+/** Completes email recovery after the caller verifies the SMS code. */
+export async function verifyForgotEmail(
+  countryCode: string,
+  mobile: string,
+  code: string,
+): Promise<{ success: true; maskedEmail?: string }> {
+  const normalized = normalizeIndianMobile(mobile) ?? mobile.trim();
+  const target = `${countryCode}${normalized}`;
+  const result = await verifyOTP({ target, code, purpose: "forgot_email" });
+  if (!result.success) {
+    const errorCode =
+      result.reason === "expired"
+        ? "OTP_EXPIRED"
+        : result.reason === "attempts_exceeded"
+          ? "OTP_ATTEMPTS_EXCEEDED"
+          : "INVALID_OTP";
+    throw new BadRequestError("Invalid or expired verification code.", errorCode);
+  }
+
+  const user = await userRepository().findByMobile(countryCode, normalized);
+  return user ? { success: true, maskedEmail: maskEmail(user.email) } : { success: true };
 }
 
 export async function invalidateAllSessions(userId: string): Promise<void> {

@@ -2,7 +2,12 @@
  * Shared HTTP plumbing for AI providers.
  * Uses the global fetch (Node >= 20).
  */
-import { AIProviderError } from "./errors";
+import { env } from "@/config/env";
+import {
+  AIProviderError,
+  providerErrorFromResponse,
+  providerNetworkError,
+} from "./errors";
 import type { AIRequest, AITask } from "./provider.interface";
 
 export interface OpenAICompatibleOptions {
@@ -24,11 +29,38 @@ interface ChatCompletionRequest {
   stream?: boolean;
 }
 
-/** Aborts a fetch that has no response headers within `ms`. */
-export const AI_REQUEST_TIMEOUT_MS = 60_000;
+/** Total budget for a non-streaming AI request (connection + body). */
+export function aiRequestTimeoutMs(): number {
+  return env.AI_REQUEST_TIMEOUT_MS;
+}
 
-/** Aborts a streaming fetch that stays silent for longer than `ms`. */
-export const AI_STREAM_IDLE_TIMEOUT_MS = 45_000;
+/** Maximum silence between streamed chunks before the stream is stalled. */
+export function aiStreamIdleTimeoutMs(): number {
+  return env.AI_STREAM_IDLE_TIMEOUT_MS;
+}
+
+/** Absolute cap for one streaming response, even with continuous activity. */
+export function aiStreamMaxDurationMs(): number {
+  return env.AI_STREAM_MAX_DURATION_MS;
+}
+
+/**
+ * Forwards an external abort (e.g. the browser disconnecting) to a request
+ * controller. Returns a cleanup function that removes the listener.
+ */
+export function linkAbortSignal(
+  controller: AbortController,
+  signal?: AbortSignal,
+): () => void {
+  if (!signal) return () => {};
+  if (signal.aborted) {
+    controller.abort();
+    return () => {};
+  }
+  const onAbort = () => controller.abort();
+  signal.addEventListener("abort", onAbort, { once: true });
+  return () => signal.removeEventListener("abort", onAbort);
+}
 
 /**
  * Yields the `data:` payload of each SSE frame, stopping at `[DONE]`.
@@ -36,20 +68,25 @@ export const AI_STREAM_IDLE_TIMEOUT_MS = 45_000;
  *
  * `idleTimeoutMs` aborts a provider that stops sending bytes for that long
  * while the connection stays open (a total-timeout would kill legitimate long
- * generations; this only fires when the stream stalls).
+ * generations; this only fires when the stream stalls). The timer resets on
+ * every chunk.
  */
 export async function* parseSseData(
   body: ReadableStream<Uint8Array>,
-  idleTimeoutMs: number = AI_STREAM_IDLE_TIMEOUT_MS,
+  idleTimeoutMs: number = aiStreamIdleTimeoutMs(),
 ): AsyncGenerator<string, void, unknown> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let completed = false;
 
   try {
     for (;;) {
       const { done, value } = await readWithIdleTimeout(reader, idleTimeoutMs);
-      if (done) break;
+      if (done) {
+        completed = true;
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
 
       // SSE frames are separated by a blank line. Both LF and CRLF are common.
@@ -61,7 +98,10 @@ export async function* parseSseData(
         const frame = buffer.slice(0, split);
         buffer = buffer.slice(split + (buffer[split] === "\r" ? 4 : 2));
         const payload = readFramePayload(frame);
-        if (payload === "[DONE]") return;
+        if (payload === "[DONE]") {
+          completed = true;
+          return;
+        }
         if (payload) yield payload;
         split = buffer.indexOf("\n\n");
         if (split === -1) {
@@ -71,8 +111,17 @@ export async function* parseSseData(
     }
     const tail = readFramePayload(buffer);
     if (tail && tail !== "[DONE]") yield tail;
+    completed = true;
   } finally {
-    // Releasing lets an aborted/abandoned stream tear the socket down.
+    if (!completed) {
+      // The consumer returned early (client disconnect) or the stream stalled.
+      // Cancel so the underlying socket, reader and timers are released.
+      try {
+        await reader.cancel();
+      } catch {
+        // Already closed/aborted.
+      }
+    }
     reader.releaseLock();
   }
 }
@@ -172,7 +221,8 @@ export async function openAiCompatibleChat(
   };
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), aiRequestTimeoutMs());
+  const detachSignal = linkAbortSignal(controller, req.signal);
   try {
     const res = await fetch(completionsUrl(options), {
       method: "POST",
@@ -185,9 +235,11 @@ export async function openAiCompatibleChat(
     });
     if (!res.ok) {
       const detail = await res.text();
-      throw new AIProviderError(
+      throw providerErrorFromResponse(
         options.name,
-        `HTTP ${res.status}: ${detail.slice(0, 500)}`,
+        res.status,
+        detail.slice(0, 500),
+        res.headers.get("retry-after"),
       );
     }
     const json = (await res.json()) as {
@@ -199,6 +251,7 @@ export async function openAiCompatibleChat(
     throw toProviderError(options.name, err, "chat completion");
   } finally {
     clearTimeout(timeout);
+    detachSignal();
   }
 }
 
@@ -219,59 +272,78 @@ export async function* openAiCompatibleStream(
   };
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS);
-
-  let res: Response;
-  try {
-    res = await fetch(completionsUrl(options), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-        Authorization: `Bearer ${options.apiKey}`,
-      },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-  } catch (err) {
-    clearTimeout(timeout);
-    throw toProviderError(options.name, err, "stream connect");
-  }
-
-  if (!res.ok) {
-    clearTimeout(timeout);
-    const detail = await res.text().catch(() => "");
-    throw new AIProviderError(
-      options.name,
-      `HTTP ${res.status}: ${detail.slice(0, 500)}`,
-    );
-  }
-  if (!res.body) {
-    clearTimeout(timeout);
-    throw new AIProviderError(options.name, "Streaming response had no body.");
-  }
+  // Only a maximum duration is armed here. Silence is handled by the
+  // per-chunk idle timer inside parseSseData, so a healthy long stream is not
+  // killed just because it exceeds the old 60s request budget.
+  const timeout = setTimeout(() => controller.abort(), aiStreamMaxDurationMs());
+  const detachSignal = linkAbortSignal(controller, req.signal);
+  let completed = false;
 
   try {
-    for await (const payload of parseSseData(res.body)) {
-      let frame: {
-        choices?: Array<{ delta?: { content?: string } }>;
-        error?: { message?: string };
-      };
-      try {
-        frame = JSON.parse(payload) as typeof frame;
-      } catch {
-        continue; // keep-alive or non-JSON frame
-      }
-      if (frame.error?.message) {
-        throw new AIProviderError(options.name, frame.error.message);
-      }
-      const delta = frame.choices?.[0]?.delta?.content;
-      if (delta) yield delta;
+    let res: Response;
+    try {
+      res = await fetch(completionsUrl(options), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+          Authorization: `Bearer ${options.apiKey}`,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      throw toProviderError(options.name, err, "stream connect");
     }
-  } catch (err) {
-    throw toProviderError(options.name, err, "stream");
+
+    if (!res.ok) {
+      const detail = await res.text().catch(() => "");
+      throw providerErrorFromResponse(
+        options.name,
+        res.status,
+        detail.slice(0, 500),
+        res.headers.get("retry-after"),
+      );
+    }
+    if (!res.body) {
+      throw new AIProviderError(options.name, {
+        kind: "provider",
+        retryable: true,
+        detail: "Streaming response had no body.",
+      });
+    }
+
+    try {
+      for await (const payload of parseSseData(res.body, aiStreamIdleTimeoutMs())) {
+        let frame: {
+          choices?: Array<{ delta?: { content?: string } }>;
+          error?: { message?: string };
+        };
+        try {
+          frame = JSON.parse(payload) as typeof frame;
+        } catch {
+          continue; // keep-alive or non-JSON frame
+        }
+        if (frame.error?.message) {
+          throw new AIProviderError(options.name, {
+            kind: "provider",
+            retryable: false,
+            detail: frame.error.message,
+          });
+        }
+        const delta = frame.choices?.[0]?.delta?.content;
+        if (delta) yield delta;
+      }
+      completed = true;
+    } catch (err) {
+      throw toProviderError(options.name, err, "stream");
+    }
   } finally {
     clearTimeout(timeout);
+    detachSignal();
+    // Early consumer return (client disconnect) or a stalled/failed stream:
+    // abort the upstream request so it does not keep consuming resources.
+    if (!completed) controller.abort();
   }
 }
 
@@ -279,16 +351,10 @@ function completionsUrl(options: OpenAICompatibleOptions): string {
   return `${options.baseUrl.replace(/\/$/, "")}/chat/completions`;
 }
 
-/** Turns an abort/timeout into a readable provider error. */
-function toProviderError(name: string, err: unknown, phase: string): unknown {
+/** Turns an abort/timeout or network failure into a classified provider error. */
+function toProviderError(name: string, err: unknown, phase: string): AIProviderError {
   if (err instanceof AIProviderError) return err;
-  if (err instanceof Error && err.name === "AbortError") {
-    return new AIProviderError(name, `Request timed out during ${phase}.`);
-  }
-  return new AIProviderError(
-    name,
-    `Network failure during ${phase}: ${err instanceof Error ? err.message : String(err)}`,
-  );
+  return providerNetworkError(name, err, phase);
 }
 
 export function extractJson(text: string): Record<string, unknown> {

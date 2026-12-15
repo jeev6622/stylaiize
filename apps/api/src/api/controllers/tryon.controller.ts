@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import type { OutfitItem, SavedOutfitSource } from "@stylaiize/shared";
 import { asyncHandler, ok } from "@/utils/async-handler";
 import { NotFoundError } from "@/utils/errors";
 import {
@@ -12,27 +13,31 @@ import {
   getTryOnResultImage,
   deleteTryOnResult,
 } from "@/application/services/tryon.service";
-import type { TryOnSchemaInput } from "@/api/validators/tryon.schema";
+import type {
+  CompleteOutfitTryOnSchemaInput,
+  TryOnSchemaInput,
+} from "@/api/validators/tryon.schema";
 import {
+  createCompleteOutfitTryOnJob,
   createTryOnJob,
   getTryOnJob,
 } from "@/application/services/tryon-job.service";
 
-/** GET /tryon/status — whether a real try-on backend is configured. */
+/** GET /tryon/status - whether a real try-on backend is configured. */
 export const getTryOnStatusController = asyncHandler(
   async (_req: Request, res: Response) => {
     ok(res, getTryOnStatus());
   },
 );
 
-/** GET /tryon/health — real backend reachability probe (no credentials exposed). */
+/** GET /tryon/health - real backend reachability probe (no credentials exposed). */
 export const getTryOnHealthController = asyncHandler(
   async (_req: Request, res: Response) => {
     ok(res, await getTryOnHealth());
   },
 );
 
-/** POST /tryon — run a virtual try-on through the backend gateway. */
+/** POST /tryon - run a virtual try-on through the backend gateway. */
 export const tryOnController = asyncHandler(async (req: Request, res: Response) => {
   const input = req.body as TryOnSchemaInput;
   const userId = req.user?.id ?? "";
@@ -62,6 +67,23 @@ export const createTryOnJobController = asyncHandler(
   },
 );
 
+/** POST /tryon/outfit/jobs - render the supported garments from a built look. */
+export const createCompleteOutfitTryOnJobController = asyncHandler(
+  async (req: Request, res: Response) => {
+    const input = req.body as CompleteOutfitTryOnSchemaInput;
+    const userId = req.user?.id ?? "";
+    const job = await createCompleteOutfitTryOnJob({
+      personImage: input.personImage,
+      eventName: input.eventName,
+      style: input.style,
+      audience: input.audience,
+      items: input.items,
+      userId,
+    });
+    ok(res, job);
+  },
+);
+
 /** GET /tryon/jobs/:id - current status, stage, and real progress. */
 export const getTryOnJobController = asyncHandler(
   async (req: Request, res: Response) => {
@@ -70,13 +92,13 @@ export const getTryOnJobController = asyncHandler(
   },
 );
 
-/** GET /tryon/results — list the current user's try-on history (metadata only). */
+/** GET /tryon/results - list the current user's try-on history (metadata only). */
 export const listResultsController = asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user?.id ?? "";
   ok(res, { results: await listTryOnResults(userId) });
 });
 
-/** GET /tryon/results/:id — result metadata (no provider URLs or raw inputs). */
+/** GET /tryon/results/:id - result metadata (no provider URLs or raw inputs). */
 export const getResultController = asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user?.id ?? "";
   const record = await getTryOnResult(userId, req.params.id);
@@ -94,7 +116,7 @@ export const getResultController = asyncHandler(async (req: Request, res: Respon
   });
 });
 
-/** GET /tryon/results/:id/image — the generated try-on image (auth-gated). */
+/** GET /tryon/results/:id/image - the generated try-on image (auth-gated). */
 export const getResultImageController = asyncHandler(
   async (req: Request, res: Response) => {
     const userId = req.user?.id ?? "";
@@ -112,7 +134,7 @@ export const getResultImageController = asyncHandler(
   },
 );
 
-/** POST /tryon/save/outfit — persist a result as a saved outfit. */
+/** POST /tryon/save/outfit - persist a result as a saved outfit. */
 export const saveAsOutfitController = asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user?.id ?? "";
   const body = req.body as {
@@ -123,6 +145,8 @@ export const saveAsOutfitController = asyncHandler(async (req: Request, res: Res
     style?: string | null;
     colors?: string[];
     budget?: number | null;
+    items?: OutfitItem[];
+    source?: SavedOutfitSource;
   };
   const { id } = await saveTryOnAsOutfit({
     userId,
@@ -133,11 +157,13 @@ export const saveAsOutfitController = asyncHandler(async (req: Request, res: Res
     style: body.style ?? null,
     colors: body.colors ?? [],
     budget: body.budget ?? null,
+    items: body.items,
+    source: body.source,
   });
   ok(res, { savedOutfitId: id });
 });
 
-/** POST /tryon/save/wardrobe — add the garment from a result to the wardrobe. */
+/** POST /tryon/save/wardrobe - add the garment from a result to the wardrobe. */
 export const saveToWardrobeController = asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user?.id ?? "";
   const body = req.body as {
@@ -160,7 +186,7 @@ export const saveToWardrobeController = asyncHandler(async (req: Request, res: R
   ok(res, { wardrobeItemId: id });
 });
 
-/** DELETE /tryon/results/:id — remove a result record. */
+/** DELETE /tryon/results/:id - remove a result record. */
 export const deleteResultController = asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user?.id ?? "";
   await deleteTryOnResult(userId, req.params.id);

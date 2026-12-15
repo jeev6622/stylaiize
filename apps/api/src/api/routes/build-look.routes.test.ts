@@ -128,29 +128,36 @@ describe("POST /api/v1/build-look/generate", () => {
     expect(res.body.error.fieldErrors.audience).toContain("Select who this look is for.");
   });
 
-  it("rejects invalid AI JSON via schema validation", async () => {
+  it("rejects invalid AI JSON via schema validation with a friendly error", async () => {
+    const chat = vi.fn(async () => ({ text: '{"not":"a look"}' }));
     const svc = new AIService({
       name: "mock",
       isConfigured: true,
       description: "test",
-      async chat() {
-        return { text: '{"not":"a look"}' };
-      },
+      chat,
       async *stream() {
         yield "";
       },
     });
     const schema = z.object({ requiredField: z.string() }).strict();
-    await expect(
-      svc.generateJson(
+    const err = await svc
+      .generateJson(
         {
           task: "build_your_look",
           instruction: "x",
           outputSchema: { requiredField: "string" },
         },
         schema,
-      ),
-    ).rejects.toThrow(/AI returned invalid JSON for task "build_your_look"/);
+      )
+      .catch((e) => e);
+
+    // One repair attempt, then a user-safe failure (no raw Zod text leaked).
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect(err.message).toBe(
+      "Our AI stylist returned a response we could not process. Please try again.",
+    );
+    expect(err.message).not.toContain("requiredField");
+    expect(err.detail).toContain("requiredField");
   });
 });
 

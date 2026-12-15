@@ -3,64 +3,84 @@ export type FashionModelId = "female-formal" | "male-formal";
 export type FashionView = "front" | "side" | "back";
 export type FashionModelGroup = "Women" | "Men";
 
+/**
+ * `fittable` avatars have a clean, untextured body we can measure and fit
+ * generated garment shells to. `reference` avatars are shown for styling
+ * context only and cannot be fitted yet.
+ */
+export type FashionModelKind = "fittable" | "reference";
+
+export interface FashionLicenseRecord {
+  /** SPDX identifier, e.g. `CC-BY-4.0`. */
+  identifier: string;
+  /** Human readable licence name. */
+  name: string;
+  /** Copyright holder / author. */
+  holder: string;
+  /** Canonical licence or asset source URL. */
+  source: string;
+}
+
 export interface FashionModelAsset {
   id: FashionModelId;
   label: string;
   group: FashionModelGroup;
   description: string;
-  skinTone: string;
-  bodyType: string;
-  outfitStyle: string;
   path: string;
   fileName: string;
   facingYaw: number;
+  /** Height the asset is normalised to, in metres. */
+  targetHeightMeters: number;
+  kind: FashionModelKind;
+  /** Licence read from the GLB's own `asset.extras`, not a hard-coded string. */
+  license: FashionLicenseRecord;
+  /** Original asset title, used for attribution. */
+  title: string;
+  /** Optional UI note, e.g. why an avatar is reference-only. */
+  note?: string;
 }
-
-export interface FashionLicenseRecord {
-  fileName: string;
-  identifier: string;
-  name: string;
-  holder: string;
-  source: string;
-}
-
-export const FASHION_MODEL_LICENSE_FILE = "/models/LICENSES.txt";
-export const FASHION_MODEL_ACCEPTED_LICENSES = ["CC0-1.0", "CC-BY-4.0"] as const;
-export const FASHION_MODEL_LICENSE_FORMAT =
-  "filename | license identifier | model name | copyright holder | source URL";
-
-export const FASHION_MODEL_REQUIREMENTS = [
-  "Single adult human, full body, natural proportions, realistic face, eyes, nose, lips, ears, hands, fingers, hair and skin.",
-  "Clothed in a real outfit with PBR fabric materials; no mannequins, primitives, robots, cartoons or abstract stand-ins.",
-  "glTF 2.0 binary GLB with embedded or same-folder PBR textures; no broken or externally hotlinked texture paths.",
-  "Feet at y = 0, facing +Z, approximately 1.7-1.85 m tall, relaxed standing pose.",
-  "Named meshes for body, hair, upperwear, lowerwear, footwear and accessories so hotspots and highlights align.",
-] as const;
 
 export const FASHION_MODEL_ASSETS: readonly FashionModelAsset[] = [
   {
-    id: "female-formal",
-    label: "Woman · Tailored",
-    group: "Women",
-    description: "Harper, an adult woman in a tailored business suit.",
-    skinTone: "unspecified",
-    bodyType: "standard",
-    outfitStyle: "tailored businesswear",
-    path: "/models/female-fashion-model.glb",
-    fileName: "female-fashion-model.glb",
+    id: "male-formal",
+    label: "Men's mannequin",
+    group: "Men",
+    description:
+      "A neutral male body mannequin that garments are fitted to using measured body landmarks.",
+    path: "/models/male_body.glb",
+    fileName: "male_body.glb",
     facingYaw: 0,
+    targetHeightMeters: 1.75,
+    kind: "fittable",
+    title: "Male Body",
+    license: {
+      identifier: "CC-BY-4.0",
+      name: "Creative Commons Attribution 4.0 International",
+      holder: "Alexander Antipov (https://sketchfab.com/Dessen)",
+      source:
+        "https://sketchfab.com/3d-models/male-body-15a422001834483c9750ce6117d59cc1",
+    },
   },
   {
-    id: "male-formal",
-    label: "Man · Casual",
-    group: "Men",
-    description: "Daniel, an adult man in a field jacket, striped shirt, jeans and shoes.",
-    skinTone: "unspecified",
-    bodyType: "standard",
-    outfitStyle: "smart casual separates",
-    path: "/models/male-fashion-model.glb",
-    fileName: "male-fashion-model.glb",
+    id: "female-formal",
+    label: "Women's mannequin",
+    group: "Women",
+    description:
+      "A licensed female character used as a reference silhouette while garment fitting for women's looks is under development.",
+    path: "/models/female_reference_mannequin.glb",
+    fileName: "female_reference_mannequin.glb",
     facingYaw: 0,
+    targetHeightMeters: 1.7,
+    kind: "reference",
+    title: "Rigged Female Fashion Character in Ruffle Dress",
+    license: {
+      identifier: "CC-BY-4.0",
+      name: "Creative Commons Attribution 4.0 International",
+      holder: "florah (https://sketchfab.com/florahhs)",
+      source:
+        "https://sketchfab.com/3d-models/rigged-female-fashion-character-in-ruffle-dress-8290d9dbb229407592e4a0209d4a3e12",
+    },
+    note: "This avatar is reference-only: garments cannot be fitted to it yet.",
   },
 ];
 
@@ -78,6 +98,10 @@ export function getFashionModelAsset(id: FashionModelId): FashionModelAsset {
 
 export function fileNameFromPath(path: string): string {
   return path.split("/").pop() ?? path;
+}
+
+export function formatAttribution(asset: FashionModelAsset): string {
+  return `${asset.title} by ${asset.license.holder} - ${asset.license.identifier}`;
 }
 
 export function categorizeFashionMesh(

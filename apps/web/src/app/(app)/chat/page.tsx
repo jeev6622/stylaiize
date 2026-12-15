@@ -23,6 +23,12 @@ import {
   getAccessToken,
   apiClient,
 } from "@/lib/api";
+import { friendlyAIErrorMessage } from "@/lib/ai-errors";
+import {
+  parseChatStreamFrames,
+  reconcileStreamMessages,
+  type ChatStreamEvent,
+} from "@/lib/chat-stream";
 import {
   API_ENDPOINTS,
   type ChatMessage,
@@ -78,6 +84,7 @@ export default function ChatPage() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewUrlsRef = useRef<Set<string>>(new Set());
+  const activeRequestRef = useRef<AbortController | null>(null);
 
   const revokePreviewUrls = useCallback(() => {
     previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
@@ -101,6 +108,7 @@ export default function ChatPage() {
   useEffect(() => {
     return () => {
       revokePreviewUrls();
+      activeRequestRef.current?.abort();
     };
   }, [revokePreviewUrls]);
 
@@ -250,7 +258,19 @@ export default function ChatPage() {
   async function sendMessage() {
     const content = input.trim();
 
-    if ((!content && imagePreviews.length === 0) || isLoading) return;
+    if (
+      (!content && imagePreviews.length === 0) ||
+      isLoading ||
+      activeRequestRef.current
+    ) {
+      return;
+    }
+
+    const token = getAccessToken();
+    if (!token) {
+      toast.error("Please sign in to chat.");
+      return;
+    }
 
     const imagesPayload = imagePreviews.map((p) => ({
       mimeType: p.file.type,
@@ -281,14 +301,49 @@ export default function ChatPage() {
 
     setMessages((prev) => [...prev, userMessage]);
 
-    try {
-      const token = getAccessToken();
+    const requestController = new AbortController();
+    activeRequestRef.current = requestController;
 
-      if (!token) {
-        toast.error("Please sign in to chat.");
+    let userServerId = userMessage.id;
+    let assistantId = crypto.randomUUID();
+    let assistantContent = "";
+    let streamDone = false;
+    const streamState: { error: ChatStreamEvent | null } = { error: null };
+    let finalMessage: ChatMessage | null = null;
+
+    const handleEvent = (event: ChatStreamEvent) => {
+      if (event.type === "token") {
+        if (!event.content) return;
+        assistantContent += event.content;
+        const captured = assistantContent;
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantId ? { ...m, content: captured } : m)),
+        );
         return;
       }
 
+      if (event.conversationId && !activeConversationId) {
+        setActiveConversationId(event.conversationId);
+      }
+      if (event.type === "done") {
+        streamDone = true;
+        if (event.userMessageId) userServerId = event.userMessageId;
+        if (event.message && typeof event.message === "object") {
+          finalMessage = event.message;
+        }
+        return;
+      }
+
+      // An error event after a partial reply still carries the persisted
+      // assistant message, so the UI can keep and label the partial response.
+      streamState.error = event;
+      if (event.userMessageId) userServerId = event.userMessageId;
+      if (event.message && typeof event.message === "object") {
+        finalMessage = event.message;
+      }
+    };
+
+    try {
       const params = new URLSearchParams({ stream: "true" });
 
       const res = await fetch(
@@ -302,22 +357,82 @@ export default function ChatPage() {
           },
           body: JSON.stringify({
             content,
+            clientMessageId: userMessage.id,
             ...(activeConversationId
               ? { conversationId: activeConversationId }
               : {}),
             images: imagesPayload.length > 0 ? imagesPayload : undefined,
           }),
-        }
+          signal: requestController.signal,
+        },
       );
 
       if (!res.ok) {
-        throw new Error(`Request failed with status ${res.status}`);
+        const payload = (await res
+          .json()
+          .catch(() => null)) as {
+          error?: { code?: string; message?: string };
+        } | null;
+        const friendly = friendlyAIErrorMessage({
+          status: res.status,
+          code: payload?.error?.code,
+        });
+
+        toast.error(
+          friendly ??
+            payload?.error?.message ??
+            "Failed to send your message. Please try again.",
+        );
+
+        // Client errors happen before the conversation/message is persisted.
+        // Keep the optimistic message for 5xx, where persistence is ambiguous,
+        // so a valid saved user message is never silently removed.
+        if (res.status < 500) {
+          setMessages((prev) => prev.filter((m) => m.id !== userMessage.id));
+        }
+        return;
       }
 
       const convId = res.headers.get("X-Conversation-Id");
+      const userHeaderId = res.headers.get("X-User-Message-Id");
+      const assistantHeaderId = res.headers.get("X-Assistant-Message-Id");
 
       if (convId && !activeConversationId) {
         setActiveConversationId(convId);
+      }
+      if (userHeaderId) userServerId = userHeaderId;
+      if (assistantHeaderId) assistantId = assistantHeaderId;
+
+      setMessages((prev) => {
+        const mapped = reconcileStreamMessages({
+          messages: prev,
+          optimisticUserId: userMessage.id,
+          optimisticAssistantId: assistantId,
+          serverUserId: userServerId,
+          serverAssistantId: assistantId,
+        });
+        if (mapped.some((m) => m.id === assistantId)) return mapped;
+        return [
+          ...mapped,
+          {
+            id: assistantId,
+            role: "assistant",
+            content: "",
+            context: {},
+            createdAt: new Date().toISOString(),
+          },
+        ];
+      });
+
+      if (userServerId !== userMessage.id) {
+        setImagesMap((prev) => {
+          const images = prev[userMessage.id];
+          if (!images) return prev;
+          const next = { ...prev };
+          delete next[userMessage.id];
+          next[userServerId] = images;
+          return next;
+        });
       }
 
       const reader = res.body?.getReader();
@@ -327,20 +442,6 @@ export default function ChatPage() {
       }
 
       const decoder = new TextDecoder();
-      let assistantContent = "";
-      const assistantId = crypto.randomUUID();
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: assistantId,
-          role: "assistant",
-          content: "",
-          context: {},
-          createdAt: new Date().toISOString(),
-        },
-      ]);
-
       let buffer = "";
 
       while (true) {
@@ -349,62 +450,103 @@ export default function ChatPage() {
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
+        const parsed = parseChatStreamFrames(buffer);
+        buffer = parsed.rest;
+        parsed.events.forEach(handleEvent);
+      }
 
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
+      const tail = parseChatStreamFrames(buffer, true);
+      tail.events.forEach(handleEvent);
 
-        for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
-
-          try {
-            const event = JSON.parse(line.slice(6));
-
-            if (event.type === "token" && event.content) {
-              assistantContent += event.content;
-
-              const capturedContent = assistantContent;
-
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantId
-                    ? { ...m, content: capturedContent }
-                    : m
-                )
-              );
-            } else if (event.type === "done") {
-              if (event.conversationId && !activeConversationId) {
-                setActiveConversationId(event.conversationId);
-              }
-            } else if (event.type === "error") {
-              toast.error(event.message || "AI response failed.");
-
-              setMessages((prev) =>
-                prev.filter((m) => m.id !== assistantId)
-              );
+      const completedAssistant: ChatMessage | null =
+        finalMessage ??
+        (streamDone && assistantContent
+          ? {
+              id: assistantId,
+              role: "assistant",
+              content: assistantContent,
+              context: {},
+              images: [],
+              createdAt: new Date().toISOString(),
             }
-          } catch {
-            // Skip malformed SSE lines
-          }
+          : null);
+
+      setMessages((prev) => {
+        const next = reconcileStreamMessages({
+          messages: prev,
+          optimisticUserId: userMessage.id,
+          optimisticAssistantId: assistantId,
+          serverUserId: userServerId,
+          serverAssistantId: assistantId,
+          assistantContent,
+          finalMessage: completedAssistant,
+          markIncomplete: !streamDone,
+        });
+        if (!streamDone && !assistantContent && !finalMessage) {
+          return next.filter((m) => m.id !== assistantId);
         }
+        return next;
+      });
+
+      if (streamState.error) {
+        const event = streamState.error;
+        const friendly = friendlyAIErrorMessage({
+          status: event.status,
+          code: event.code,
+        });
+        toast.error(
+          friendly ??
+            (typeof event.message === "string" ? event.message : undefined) ??
+            "AI response failed.",
+        );
+      } else if (!streamDone) {
+        toast.error(
+          "The response was interrupted before it finished. Reload the conversation to see the latest reply.",
+        );
       }
 
-      if (assistantContent) {
-        await loadConversations();
-      }
+      // The user message is persisted server-side even when generation fails.
+      // Refresh the sidebar; the local transcript keeps any partial answer.
+      await loadConversations();
     } catch (err) {
-      const detail =
-        err instanceof Error ? err.message : String(err);
+      if (requestController.signal.aborted) return;
+
+      const detail = err instanceof Error ? err.message : String(err);
+      const isNetwork =
+        err instanceof TypeError ||
+        /failed to fetch|networkerror|load failed/i.test(detail);
+      const friendly = isNetwork
+        ? friendlyAIErrorMessage({ status: 0, code: "NETWORK_ERROR" })
+        : null;
 
       toast.error(
-        detail
-          ? `Failed to send message: ${detail}`
-          : "Failed to send message. Please try again."
+        friendly ??
+          detail ??
+          "Failed to send your message. Please try again.",
       );
 
-      setMessages((prev) =>
-        prev.filter((m) => m.id !== userMessage.id)
-      );
+      // Never delete the optimistic user turn on a network failure: it may
+      // already have been persisted. Keep any partial answer and label it.
+      setMessages((prev) => {
+        const next = reconcileStreamMessages({
+          messages: prev,
+          optimisticUserId: userMessage.id,
+          optimisticAssistantId: assistantId,
+          serverUserId: userServerId,
+          serverAssistantId: assistantId,
+          assistantContent,
+          finalMessage,
+          markIncomplete: true,
+        });
+        if (!assistantContent && !finalMessage) {
+          return next.filter((m) => m.id !== assistantId);
+        }
+        return next;
+      });
+
+      await loadConversations();
     } finally {
+      activeRequestRef.current = null;
       setIsLoading(false);
       setIsStreaming(false);
     }
@@ -585,7 +727,15 @@ export default function ChatPage() {
                       )}
 
                     {msg.role === "assistant" ? (
-                      <MarkdownMessage content={msg.content} />
+                      <>
+                        <MarkdownMessage content={msg.content} />
+                        {msg.context?.incomplete === true && (
+                          <p className="mt-2 text-xs text-amber-600">
+                            This response was interrupted. Send your message again to
+                            retry.
+                          </p>
+                        )}
+                      </>
                     ) : (
                       <div className="whitespace-pre-wrap">{msg.content}</div>
                     )}

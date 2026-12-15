@@ -3,6 +3,7 @@ import { apiRateLimiter } from "../middleware/rate-limit";
 import { validate } from "../middleware/validate.middleware";
 import { requireAuth } from "../middleware/auth.middleware";
 import {
+  completeOutfitTryOnSchema,
   tryOnSchema,
   saveTryOnAsOutfitSchema,
   saveTryOnToWardrobeSchema,
@@ -10,6 +11,7 @@ import {
 import {
   getTryOnStatusController,
   tryOnController,
+  createCompleteOutfitTryOnJobController,
   createTryOnJobController,
   getTryOnJobController,
   getTryOnHealthController,
@@ -30,6 +32,11 @@ router.get("/status", getTryOnStatusController);
 router.get("/health", getTryOnHealthController);
 
 router.post("/jobs", validate(tryOnSchema), createTryOnJobController);
+router.post(
+  "/outfit/jobs",
+  validate(completeOutfitTryOnSchema),
+  createCompleteOutfitTryOnJobController,
+);
 router.get("/jobs/:id", getTryOnJobController);
 
 router.get("/results", listResultsController);

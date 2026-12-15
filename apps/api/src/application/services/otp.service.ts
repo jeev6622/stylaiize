@@ -102,19 +102,21 @@ export async function generateOTP(input: GenerateOTPInput): Promise<{ target: st
   };
 
   await repo.invalidateActiveForTarget(target, input.purpose);
-  await repo.create(record);
+  const created = await repo.create(record);
   await repo.deleteExpired();
 
   if (input.email) {
-    await deliverEmailCode(input.email, input.purpose, code, record.id, repo);
+    await deliverEmailCode(input.email, input.purpose, code, created.id, repo);
   } else if (input.mobile) {
-    await deliverSmsCode(input.mobile, input.purpose, code, record.id, repo);
+    await deliverSmsCode(input.mobile, input.purpose, code, created.id, repo);
   }
 
-  logInfo(`[OTP] ${input.purpose} code generated for ${maskTarget(target)}`);
-  return { target, otpId: record.id };
+  logInfo(`[OTP] ${input.purpose} code generated for ${maskTarget(target)} : {code: ${code}, HASHcode : ${codeHash}}`);
+  return { target, otpId: created.id };
 }
 
+
+// TO BE CHANGED -------------------------------------------------------------------------------------------------------
 export async function verifyOTP(input: VerifyOTPInput): Promise<VerifyOTPResult> {
   const repo = otpRepository();
   const target = input.target.trim().toLowerCase();

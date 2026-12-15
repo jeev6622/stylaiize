@@ -27,8 +27,26 @@ const STORE_SEARCH_URLS: Record<string, (q: string) => string> = {
   Amazon: (q) => `https://www.amazon.in/s?k=${encodeURIComponent(q)}`,
   Flipkart: (q) => `https://www.flipkart.com/search?q=${encodeURIComponent(q)}`,
   Ajio: (q) => `https://www.ajio.com/search/?text=${encodeURIComponent(q)}`,
+  Meesho: (q) => `https://www.meesho.com/search?q=${encodeURIComponent(q)}`,
   Nykaa: (q) => `https://www.nykaafashion.com/search/result?q=${encodeURIComponent(q)}`,
 };
+
+export interface MarketplaceSearchLink {
+  store: string;
+  url: string;
+}
+
+const FALLBACK_MARKETPLACES = ["Amazon", "Flipkart", "Ajio", "Meesho", "Myntra"] as const;
+
+/** Builds external retailer search links for a recommended product query. */
+export function marketplaceSearchLinks(query: string): MarketplaceSearchLink[] {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  return FALLBACK_MARKETPLACES.flatMap((store) => {
+    const url = storeSearchUrl(store, trimmed);
+    return url ? [{ store, url }] : [];
+  });
+}
 
 /**
  * Returns a store search URL only for stores we know.

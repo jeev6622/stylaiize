@@ -10,13 +10,14 @@ const acceptedLicenses = new Set(["CC0-1.0", "CC-BY-4.0"]);
 const licenseFormat = "filename | license identifier | model name | copyright holder | source URL";
 
 const models = [
-  "female-fashion-model.glb",
-  "male-fashion-model.glb",
-].map((fileName) => ({
+  { fileName: "male_body.glb", allowNoTextures: true },
+  { fileName: "female_reference_mannequin.glb", allowNoTextures: false },
+].map(({ fileName, allowNoTextures }) => ({
   fileName,
   label: fileName,
   file: join(modelDir, fileName),
   publicPath: `/models/${fileName}`,
+  allowNoTextures,
 }));
 
 const failures = [];
@@ -116,7 +117,7 @@ function verifyGLB(model) {
   }
 
   const images = Array.isArray(json.images) ? json.images : [];
-  if (images.length === 0) {
+  if (images.length === 0 && !model.allowNoTextures) {
     failures.push(`${model.publicPath}: no embedded or external textures were declared`);
   }
 

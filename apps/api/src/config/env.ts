@@ -117,8 +117,54 @@ const EnvSchema = z.object({
    */
   AI_MAX_IMAGE_CHARS: intFromString(2_700_000),
 
-  GEMINI_API_KEY: z.string().optional().default(""),
-  GEMINI_MODEL: z.string().default("gemini-3-flash-preview"),
+  /**
+   * Gemini API key (AI Studio). Must be an API key (AIza... or AQ....), not an
+   * OAuth access token / refresh token / JWT: those are rejected by the native
+   * API with 401 ACCESS_TOKEN_TYPE_UNSUPPORTED. Trimmed so a stray trailing
+   * newline copied from a dashboard cannot corrupt the auth header.
+   */
+  GEMINI_API_KEY: z
+    .string()
+    .optional()
+    .default("")
+    .transform((v) => v.trim()),
+  /**
+   * Primary Gemini model. Must be a model supported by the Gemini API for
+   * this key's tier. On the free tier the flagship Flash models are often
+   * saturated (503), so the lite Flash model is the reliable default; use
+   * GEMINI_FALLBACK_MODEL to add a higher-quality model when available.
+   */
+  GEMINI_MODEL: z.string().default("gemini-3.5-flash-lite"),
+  /**
+   * Optional secondary Gemini model. Only used when the primary model fails
+   * with a recoverable availability error (429/5xx/network/timeout). Set to
+   * empty to disable the fallback and return the primary error instead.
+   */
+  GEMINI_FALLBACK_MODEL: z.string().optional().default("gemini-3.6-flash"),
+
+  /**
+   * Retry budget for transient AI provider failures (429/5xx/network/timeout).
+   * `AI_MAX_RETRIES` is the number of retries *after* the initial request.
+   */
+  AI_MAX_RETRIES: intFromString(3),
+  AI_RETRY_BASE_DELAY_MS: positiveTimeout(1_000),
+  AI_RETRY_MAX_DELAY_MS: positiveTimeout(8_000),
+  /**
+   * Total budget for a non-streaming AI request (connection + body). Streaming
+   * requests use the idle/max-duration pair below instead, so a healthy long
+   * generation is never killed by this value.
+   */
+  AI_REQUEST_TIMEOUT_MS: positiveTimeout(60_000),
+  /**
+   * Maximum silence between streamed chunks before the stream is considered
+   * stalled. The timer resets every time bytes arrive.
+   */
+  AI_STREAM_IDLE_TIMEOUT_MS: positiveTimeout(45_000),
+  /**
+   * Absolute cap for a single streaming request, even while tokens keep
+   * flowing. Prevents runaway streams while allowing genuinely long replies.
+   */
+  AI_STREAM_MAX_DURATION_MS: positiveTimeout(300_000),
 
   OPENAI_API_KEY: z.string().optional().default(""),
   OPENAI_MODEL: z.string().default("gpt-4o"),
@@ -196,12 +242,33 @@ const EnvSchema = z.object({
   FLIPKART_AFFILIATE_TOKEN: z.string().optional().default(""),
   MYNTRA_AFFILIATE_FEED_URL: optionalHttpUrl,
   AJIO_AFFILIATE_FEED_URL: optionalHttpUrl,
+  JK_PICKS_ENABLED: booleanFromString,
+  JK_PICKS_API_URL: optionalHttpUrl,
+  JK_PICKS_STORE_URL: optionalHttpUrl,
+  JK_PICKS_TIMEOUT_MS: intFromString(8_000),
+
+  // JK Pick local, men's-only shopping catalog (read-only).
+  // Primary mode reads the JK Pick MongoDB directly (native driver via a
+  // dedicated connection); "http" uses the JK Pick Express API instead.
+  JKPICK_ENABLED: booleanFromString,
+  JKPICK_MODE: z.enum(["mongo", "http"]).or(z.literal("")).default(""),
+  JKPICK_MONGO_URI: z.string().optional().default(""),
+  JKPICK_DB_NAME: z.string().optional().default("asquare-mens-wear"),
+  // Directory holding JK Pick's uploaded image files (served read-only).
+  JKPICK_UPLOADS_DIR: z.string().optional().default(""),
+  // Public URL prefix the API serves those uploads from.
+  JKPICK_UPLOADS_URL_PREFIX: z.string().trim().optional().default("/jkpick-uploads"),
+  // HTTP fallback and product-link base (frontend product pages).
+  JKPICK_API_URL: optionalHttpUrl,
+  JKPICK_STORE_URL: optionalHttpUrl,
+  JKPICK_TIMEOUT_MS: intFromString(8_000),
+  JKPICK_IMAGE_TIMEOUT_MS: intFromString(8_000),
   /**
    * Pin the shopping provider. Empty = use all configured providers.
    * "mock" explicitly enables the demo catalog; "real" refuses any demo fallback.
    */
   SHOPPING_PROVIDER: z
-    .enum(["real", "mock", "livostyle", "amazon_in", "flipkart"])
+    .enum(["real", "mock", "livostyle", "amazon_in", "flipkart", "jkpick"])
     .or(z.literal(""))
     .default(""),
 

@@ -25,7 +25,23 @@ vi.mock("@/lib/auth", () => ({
 
 vi.mock("@/lib/auth-redirect", () => ({
   redirectAfterLogin: redirectMock,
-  DEFAULT_POST_LOGIN_URL: "https://www.stylaiize.site/",
+  DEFAULT_POST_LOGIN_URL: "/",
+}));
+
+vi.mock("@/lib/auth-config", () => ({
+  useAuthConfig: () => ({
+    config: {
+      emailLogin: true,
+      mobileLogin: true,
+      emailOtpAvailable: true,
+      mobileOtpAvailable: false,
+      registrationAvailable: true,
+      passwordLoginAvailable: true,
+      googleLogin: false,
+      demoMode: false,
+    },
+    loading: false,
+  }),
 }));
 
 vi.mock("@/components/auth/google-button", () => ({
@@ -127,7 +143,7 @@ describe("email OTP login", () => {
     fireEvent.change(screen.getByPlaceholderText("you@example.com"), {
       target: { value: "user@example.com" },
     });
-    fireEvent.change(screen.getByPlaceholderText("••••••••"), {
+    fireEvent.change(screen.getByPlaceholderText("Enter your password"), {
       target: { value: "Str0ng!Passw0rd" },
     });
     fireEvent.click(screen.getByRole("button", { name: /sign in with password/i }));

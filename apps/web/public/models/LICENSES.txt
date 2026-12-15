@@ -1,2 +1,2 @@
-female-fashion-model.glb | CC0-1.0 | Harper - Woman Business Suit Standing | Innerscene, adapted from MakeHuman CC0 assets | https://www.innerscene.com/tools/library/3d-parts/harper-3d-person-woman-business-suit-standing-9fde7f08
-male-fashion-model.glb | CC0-1.0 | Daniel - 3D Person Standing Casual | Innerscene, adapted from MakeHuman CC0 assets | https://www.innerscene.com/tools/library/3d-parts/daniel-3d-person-standing-casual-f788af5a
+male_body.glb | CC-BY-4.0 | Male Body | Alexander Antipov (https://sketchfab.com/Dessen) | https://sketchfab.com/3d-models/male-body-15a422001834483c9750ce6117d59cc1
+female_reference_mannequin.glb | CC-BY-4.0 | Rigged Female Fashion Character in Ruffle Dress | florah (https://sketchfab.com/florahhs) | https://sketchfab.com/3d-models/rigged-female-fashion-character-in-ruffle-dress-8290d9dbb229407592e4a0209d4a3e12

@@ -38,6 +38,8 @@ export interface AIRequest {
   maxOutputTokens?: number;
   /** Ask the provider to return strict JSON (schema-described in the prompt). */
   json?: boolean;
+  /** Aborts the upstream request when the client disconnects. */
+  signal?: AbortSignal;
 }
 
 export interface AIUsage {

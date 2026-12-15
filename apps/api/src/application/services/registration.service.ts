@@ -62,14 +62,8 @@ function channelPurpose(channel: VerificationChannel): "email_verification" | "m
 function assertProvidersAvailable(): void {
   if (!emailProviderStatus().active) {
     throw new ServiceUnavailableError(
-      "Email delivery is currently unavailable.",
+      "Email verification is temporarily unavailable because email delivery is not configured.",
       "EMAIL_DELIVERY_UNAVAILABLE",
-    );
-  }
-  if (!smsProviderStatus().active) {
-    throw new ServiceUnavailableError(
-      "SMS delivery is currently unavailable.",
-      "SMS_DELIVERY_UNAVAILABLE",
     );
   }
 }
@@ -103,12 +97,15 @@ export async function startRegistration(input: StartRegistrationInput): Promise<
   mobile: string;
   expiresAt: string;
   resendAvailableAt: string;
+  emailOtpSent: boolean;
+  mobileOtpSent: boolean;
 }> {
   assertInput(input);
   assertProvidersAvailable();
 
   const email = normalizeEmail(input.email);
   const mobile = input.mobile;
+  const mobileOtpAvailable = smsProviderStatus().active;
   const pendingRepo = pendingRegistrationRepository();
   await pendingRepo.deleteExpired();
   await ensureUnique(email, mobile, input.countryCode);
@@ -136,19 +133,32 @@ export async function startRegistration(input: StartRegistrationInput): Promise<
       requireRealDelivery: true,
     });
     await pendingRepo.update(pending.id, { emailOtpId: emailOtp.otpId });
-
-    const mobileOtp = await generateOTP({
-      purpose: "mobile_verification",
-      userId: pending.id,
-      mobile,
-      countryCode: input.countryCode,
-    });
-    await pendingRepo.update(pending.id, { mobileOtpId: mobileOtp.otpId });
   } catch (error) {
     await otpRepository().invalidateActiveForTarget(email, "email_verification");
-    await otpRepository().invalidateActiveForTarget(`${input.countryCode}${mobile}`, "mobile_verification");
     await pendingRepo.delete(pending.id);
     throw error;
+  }
+
+  // Phone verification is an optional extra. Email verification alone is
+  // enough to create the account, so an SMS provider outage must never block
+  // registration when email works. Only claim an SMS was sent when it was.
+  let mobileOtpSent = false;
+  if (mobileOtpAvailable) {
+    try {
+      const mobileOtp = await generateOTP({
+        purpose: "mobile_verification",
+        userId: pending.id,
+        mobile,
+        countryCode: input.countryCode,
+      });
+      await pendingRepo.update(pending.id, { mobileOtpId: mobileOtp.otpId });
+      mobileOtpSent = true;
+    } catch {
+      await otpRepository().invalidateActiveForTarget(
+        `${input.countryCode}${mobile}`,
+        "mobile_verification",
+      );
+    }
   }
 
   return {
@@ -157,6 +167,8 @@ export async function startRegistration(input: StartRegistrationInput): Promise<
     mobile,
     expiresAt,
     resendAvailableAt: new Date(Date.now() + RESEND_COOLDOWN_MS).toISOString(),
+    emailOtpSent: true,
+    mobileOtpSent,
   };
 }
 
@@ -247,9 +259,11 @@ export async function completeRegistration(registrationId: string): Promise<Auth
   const pending = activeOrThrow(
     await pendingRegistrationRepository().findById(registrationId.trim()),
   );
-  if (!pending.emailVerified || !pending.mobileVerified) {
+  // Email ownership is the required proof. Mobile verification is optional
+  // and only recorded when an SMS provider was available.
+  if (!pending.emailVerified) {
     throw new ForbiddenError(
-      "Verify your email and mobile number before creating an account.",
+      "Verify your email before creating an account.",
       "REGISTRATION_NOT_VERIFIED",
     );
   }
@@ -265,7 +279,7 @@ export async function completeRegistration(registrationId: string): Promise<Auth
       mobile: pending.mobile,
       countryCode: pending.countryCode,
       emailVerified: true,
-      mobileVerified: true,
+      mobileVerified: pending.mobileVerified,
     });
   } catch (error) {
     const duplicate = typeof error === "object" && error !== null && "code" in error && error.code === 11000;

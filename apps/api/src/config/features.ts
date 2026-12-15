@@ -4,6 +4,7 @@
  * opt-in; production paths report unavailable instead of faking delivery.
  */
 import { env } from "./env";
+import { isJkPicksReady, resolveJkPicksConfig } from "@/infrastructure/shopping/jk-picks.config";
 
 export const isMongoConfigured = env.MONGODB_URI.trim().length > 0;
 
@@ -34,6 +35,8 @@ export const isFcmConfigured =
 
 export const isShoppingConfigured =
   env.SHOPPING_ENABLED && env.SHOPPING_API_URL.trim().length > 0;
+
+export const isJkPicksConfigured = isJkPicksReady(resolveJkPicksConfig(env));
 
 export function isOutfitImageConfigured(): boolean {
   return (

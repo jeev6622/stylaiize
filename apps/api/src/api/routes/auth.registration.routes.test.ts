@@ -134,7 +134,7 @@ afterEach(() => {
 });
 
 describe("verified registration routes", () => {
-  it("creates a verified account only after both OTPs are verified", async () => {
+  it("creates a verified account after email verification and records optional mobile verification", async () => {
     const { payload, response, registrationId } = await start();
     expect(response.status).toBe(201);
     expect(response.body.data).toMatchObject({
@@ -142,6 +142,8 @@ describe("verified registration routes", () => {
       mobile: payload.mobile,
       expiresAt: expect.any(String),
       resendAvailableAt: expect.any(String),
+      emailOtpSent: true,
+      mobileOtpSent: true,
     });
     expect(response.body.data.passwordHash).toBeUndefined();
     expect(response.body.data.code).toBeUndefined();
@@ -213,10 +215,8 @@ describe("verified registration routes", () => {
     expect(await userRepository.count()).toBe(0);
   });
 
-  it("does not create an account until both channels are verified", async () => {
+  it("does not create an account until email is verified", async () => {
     const { payload, registrationId } = await start();
-    const emailVerification = await verify(registrationId!, "email", codeForEmail(payload.email));
-    expect(emailVerification.status).toBe(200);
 
     const earlyComplete = await complete(registrationId!);
     expect(earlyComplete.status).toBe(403);
@@ -224,9 +224,14 @@ describe("verified registration routes", () => {
     expect(await userRepository.count()).toBe(0);
     expect(await pendingRegistrationRepository.findById(registrationId!)).not.toBeNull();
 
-    const mobileVerification = await verify(registrationId!, "mobile", codeForMobile(payload.mobile));
-    expect(mobileVerification.status).toBe(200);
+    const emailVerification = await verify(registrationId!, "email", codeForEmail(payload.email));
+    expect(emailVerification.status).toBe(200);
     expect((await complete(registrationId!)).status).toBe(201);
+    expect(await userRepository.count()).toBe(1);
+
+    const created = await userRepository.findByEmail(payload.email);
+    expect(created?.emailVerified).toBe(true);
+    expect(created?.mobileVerified).toBe(false);
   });
 
   it("rejects an incorrect OTP without creating an account", async () => {
@@ -303,20 +308,45 @@ describe("verified registration routes", () => {
     expect(await userRepository.count()).toBe(0);
   });
 
-  it("requires both email and SMS providers to be configured", async () => {
+  it("requires email delivery but works without an SMS provider", async () => {
     emailMocks.active = false;
     const noEmail = await start();
     expect(noEmail.response.status).toBe(503);
     expect(noEmail.response.body.error.code).toBe("EMAIL_DELIVERY_UNAVAILABLE");
+    expect(await pendingRegistrationRepository.findByEmail(noEmail.payload.email)).toBeNull();
 
     emailMocks.active = true;
     smsMocks.active = false;
     const noSms = await start();
-    expect(noSms.response.status).toBe(503);
-    expect(noSms.response.body.error.code).toBe("SMS_DELIVERY_UNAVAILABLE");
+    expect(noSms.response.status).toBe(201);
+    expect(noSms.response.body.data.emailOtpSent).toBe(true);
+    expect(noSms.response.body.data.mobileOtpSent).toBe(false);
+    expect(smsMocks.send).not.toHaveBeenCalled();
 
-    expect(await pendingRegistrationRepository.findByEmail(noEmail.payload.email)).toBeNull();
-    expect(await pendingRegistrationRepository.findByEmail(noSms.payload.email)).toBeNull();
-    expect(await userRepository.count()).toBe(0);
+    const verified = await verify(
+      noSms.registrationId!,
+      "email",
+      codeForEmail(noSms.payload.email),
+    );
+    expect(verified.status).toBe(200);
+    expect((await complete(noSms.registrationId!)).status).toBe(201);
+
+    const created = await userRepository.findByEmail(noSms.payload.email);
+    expect(created?.emailVerified).toBe(true);
+    expect(created?.mobileVerified).toBe(false);
+    expect(await userRepository.count()).toBe(1);
+  });
+
+  it("still registers when the optional SMS send fails", async () => {
+    smsMocks.send.mockResolvedValueOnce({ success: false, error: "gateway down" });
+
+    const { payload, response, registrationId } = await start();
+    expect(response.status).toBe(201);
+    expect(response.body.data.mobileOtpSent).toBe(false);
+
+    const verified = await verify(registrationId!, "email", codeForEmail(payload.email));
+    expect(verified.status).toBe(200);
+    expect((await complete(registrationId!)).status).toBe(201);
+    expect((await userRepository.findByEmail(payload.email))?.emailVerified).toBe(true);
   });
 });

@@ -57,6 +57,8 @@ export interface StartRegistrationResult {
   mobile: string;
   expiresAt: string;
   resendAvailableAt: string;
+  emailOtpSent: boolean;
+  mobileOtpSent: boolean;
 }
 
 export interface RegistrationVerificationResult {

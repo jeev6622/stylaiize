@@ -27,6 +27,7 @@ export const API_ENDPOINTS = {
     forgotPassword: `${API_V1_PREFIX}/auth/forgot-password`,
     resetPassword: `${API_V1_PREFIX}/auth/reset-password`,
     forgotEmail: `${API_V1_PREFIX}/auth/forgot-email`,
+    forgotEmailVerify: `${API_V1_PREFIX}/auth/forgot-email/verify`,
   },
   chat: {
     base: `${API_V1_PREFIX}/chat`,
@@ -51,6 +52,7 @@ export const API_ENDPOINTS = {
   tryonStatus: `${API_V1_PREFIX}/tryon/status`,
   tryonHealth: `${API_V1_PREFIX}/tryon/health`,
   tryonJobs: `${API_V1_PREFIX}/tryon/jobs`,
+  tryonOutfitJobs: `${API_V1_PREFIX}/tryon/outfit/jobs`,
   tryonResults: `${API_V1_PREFIX}/tryon/results`,
   styleProfile: {
     analyze: `${API_V1_PREFIX}/style-profile/analyze`,
@@ -116,3 +118,4 @@ export const PRICE_FORMATS: Record<(typeof SUPPORTED_CURRENCIES)[number], string
   GBP: "£",
   AED: "د.إ",
 };
+

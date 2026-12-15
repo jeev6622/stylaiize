@@ -16,6 +16,11 @@ describe("GET /api/v1/health", () => {
     expect(res.body.data.status).toBe("ok");
     expect(res.body.data.providers.ai).toBeDefined();
     expect(res.body.data.providers.database).toBeDefined();
+    expect(res.body.data.providers.email).toMatchObject({
+      active: false,
+      demoMode: true,
+      provider: "dev",
+    });
   });
 });
 
@@ -25,6 +30,9 @@ describe("GET /api/v1/auth/config", () => {
     expect(res.status).toBe(200);
     expect(res.body.data.emailLogin).toBe(true);
     expect(typeof res.body.data.googleLogin).toBe("boolean");
+    expect(res.body.data.emailProvider).toBe("dev");
+    expect(res.body.data.emailOtpAvailable).toBe(false);
+    expect(res.body.data.registrationAvailable).toBe(false);
   });
 });
 

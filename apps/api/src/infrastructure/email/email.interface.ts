@@ -15,5 +15,6 @@ export interface EmailSendResult {
 export interface EmailProviderPort {
   readonly isConfigured: boolean;
   readonly demoMode: boolean;
+  readonly name?: "smtp" | "resend" | "dev" | "none";
   send(input: EmailInput): Promise<EmailSendResult>;
 }

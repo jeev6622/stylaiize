@@ -945,7 +945,12 @@ export interface ProviderStatus {
   database: { active: boolean; demoMode: boolean };
   storage: { active: StorageProvider; demoMode: boolean };
   vton: { active: VTONProvider | "none"; demoMode: boolean };
-  email: { active: boolean; demoMode: boolean };
+  email: {
+    active: boolean;
+    demoMode: boolean;
+    provider?: "smtp" | "resend" | "dev" | "none";
+  };
+
   /**
    * `active: "none"` means the live catalog is pinned but unconfigured.
    * `demoMode: true` means results come from the sample catalog, not live

@@ -9,6 +9,7 @@ import type {
 export class DevEmailProvider implements EmailProviderPort {
   readonly isConfigured = true;
   readonly demoMode = true;
+  readonly name = "dev" as const;
 
   async send(input: EmailInput): Promise<EmailSendResult> {
     const [local, domain] = input.to.split("@");

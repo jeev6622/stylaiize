@@ -34,14 +34,16 @@ import type {
 
 export const authConfigController = asyncHandler(async (_req: Request, res: Response) => {
   const ai = aiProviderStatus();
+  const email = emailProviderStatus();
   ok(res, {
     emailLogin: true,
     mobileLogin: true,
-    emailOtpAvailable: emailProviderStatus().active,
+    emailProvider: email.provider,
+    emailOtpAvailable: email.active,
     mobileOtpAvailable: smsProviderStatus().active,
     // Email verification alone is enough to register; mobile verification is
     // an optional extra shown only when an SMS provider is configured.
-    registrationAvailable: emailProviderStatus().active,
+    registrationAvailable: email.active,
     passwordLoginAvailable: true,
     googleLogin: isGoogleAuthConfigured,
     demoMode: !isGoogleAuthConfigured,

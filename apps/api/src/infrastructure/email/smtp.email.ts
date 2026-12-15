@@ -10,6 +10,7 @@ import type {
 
 export class SmtpEmailProvider implements EmailProviderPort {
   readonly demoMode = false;
+  readonly name = "smtp" as const;
   private transporter: Transporter | null = null;
 
   get isConfigured(): boolean {
@@ -39,7 +40,7 @@ export class SmtpEmailProvider implements EmailProviderPort {
     }
     try {
       await transporter.sendMail({
-        from: env.SMTP_FROM,
+        from: env.EMAIL_FROM || env.SMTP_FROM,
         to: input.to,
         subject: input.subject,
         text: input.text,

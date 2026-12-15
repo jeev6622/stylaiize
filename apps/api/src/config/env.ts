@@ -82,7 +82,19 @@ const EnvSchema = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional().default(""),
   GOOGLE_CALLBACK_URL: z.string().default("http://localhost:4000/api/v1/auth/google/callback"),
 
-  // SMTP
+  // Email delivery
+  /**
+   * Provider pin. "auto" prefers a configured Resend API provider, then a
+   * configured SMTP provider. Explicit pins never silently switch providers.
+   */
+  EMAIL_PROVIDER: z.enum(["auto", "smtp", "resend"]).default("auto"),
+  /** Resend HTTPS API key. Trimmed so copied trailing newlines cannot corrupt the header. */
+  RESEND_API_KEY: z.string().optional().default("").transform((v) => v.trim()),
+  /** Provider-neutral sender. Required for Resend; optional override for SMTP. */
+  EMAIL_FROM: z.string().optional().default("").transform((v) => v.trim()),
+  EMAIL_API_TIMEOUT_MS: positiveTimeout(10_000),
+
+  // SMTP (localhost development / explicit smtp provider)
   SMTP_HOST: z.string().optional().default(""),
   SMTP_PORT: intFromString(587),
   SMTP_USER: z.string().optional().default(""),

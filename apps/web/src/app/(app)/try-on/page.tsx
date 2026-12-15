@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Camera,
@@ -16,6 +17,7 @@ import {
   FolderPlus,
   Sparkles,
   AlertTriangle,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -440,18 +442,18 @@ export default function TryOnPage() {
             Preview garments on a photo of you
           </p>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           {!checking && status && (
             <Badge
               variant={status.configured ? "default" : "secondary"}
-              className="gap-1.5"
+              className="gap-1.5 whitespace-nowrap"
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
                   status.configured ? "bg-emerald-400" : "bg-amber-400"
                 }`}
               />
-              {status.configured ? `${providerName} ready` : "Not configured"}
+              {status.configured ? `${providerName} ready` : "Setup required"}
             </Badge>
           )}
         </div>
@@ -464,37 +466,46 @@ export default function TryOnPage() {
       ) : (
         <div className="flex-1 overflow-y-auto px-6 py-4">
           <div className="mx-auto max-w-4xl space-y-6">
-            {/* Not-configured notice (technical, actionable, NOT 'coming soon') */}
+            {/* Honest not-configured notice (clear for users, details tucked for admins) */}
             {status && !status.configured && (
-              <div className="rounded-2xl border border-border bg-card/50 p-5">
-                <div className="flex items-start gap-3">
-                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
-                  <div>
-                    <h3 className="mb-1 text-sm font-semibold">
-                      Try-on provider is not configured
-                    </h3>
-                    <p className="text-sm text-muted-foreground">
-                      An administrator must set{" "}
-                      <code className="rounded bg-muted px-1 py-0.5 text-xs">
-                        VTON_SERVICE_URL
-                      </code>{" "}
-                      (IDM-VTON FastAPI) or{" "}
-                      <code className="rounded bg-muted px-1 py-0.5 text-xs">
-                        VTON_CATVTON_API_URL
-                      </code>{" "}
-                      (CatVTON) on the API server. You can still upload photos
-                      and press{" "}
-                      <span className="font-semibold text-foreground">
-                        Try It On
-                      </span>{" "}
-                      to get the exact server-side configuration error. API
-                      keys never leave the server.
-                    </p>
-                    {status.message && (
-                      <p className="mt-2 text-xs text-muted-foreground">
-                        {status.message}
+              <div className="rounded-2xl border border-amber-500/20 bg-amber-500/[0.04] p-5">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="flex items-start gap-3">
+                    <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
+                    <div className="space-y-1.5">
+                      <h3 className="text-sm font-semibold text-foreground">
+                        Virtual try-on is currently unavailable
+                      </h3>
+                      <p className="text-sm leading-relaxed text-muted-foreground">
+                        Live outfit previews require a connected try-on GPU
+                        service, which is not enabled on this server yet.
                       </p>
-                    )}
+                      <details className="pt-1 text-xs text-muted-foreground">
+                        <summary className="cursor-pointer select-none font-medium text-foreground/80 hover:text-foreground">
+                          Administrator setup details
+                        </summary>
+                        <div className="mt-2 rounded-lg border border-border bg-muted/50 p-3 leading-relaxed">
+                          Set{" "}
+                          <code className="rounded bg-background px-1 py-0.5 text-[11px]">
+                            VTON_SERVICE_URL
+                          </code>{" "}
+                          (IDM-VTON FastAPI) or{" "}
+                          <code className="rounded bg-background px-1 py-0.5 text-[11px]">
+                            VTON_CATVTON_API_URL
+                          </code>{" "}
+                          (CatVTON) on the API server. API keys stay server-side
+                          only.
+                        </div>
+                      </details>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap gap-2 sm:pl-4">
+                    <Button variant="outline" size="sm" asChild>
+                      <Link href="/build-look">Build Your Look</Link>
+                    </Button>
+                    <Button variant="secondary" size="sm" asChild>
+                      <Link href="/products">Smart Shopping</Link>
+                    </Button>
                   </div>
                 </div>
               </div>
@@ -503,16 +514,29 @@ export default function TryOnPage() {
             {/* Uploads */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div
-                className="flex aspect-[3/4] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-border bg-card/50 p-4 text-center transition-colors hover:border-primary/60"
+                className="relative flex aspect-[3/4] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-border bg-card/50 p-4 text-center transition-colors hover:border-primary/60"
                 onClick={() => personInputRef.current?.click()}
               >
                 {personImage ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={personImage}
-                    alt="Person"
-                    className="h-full w-full rounded-xl object-cover"
-                  />
+                  <>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={personImage}
+                      alt="Person"
+                      className="h-full w-full rounded-xl object-cover"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Remove person photo"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPersonImage(null);
+                      }}
+                      className="absolute right-6 top-6 flex h-7 w-7 items-center justify-center rounded-full bg-background/80 text-foreground shadow-sm transition-colors hover:bg-background"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </>
                 ) : (
                   <>
                     <UploadCloud className="mb-3 h-8 w-8 text-muted-foreground" />
@@ -534,16 +558,29 @@ export default function TryOnPage() {
               </div>
 
               <div
-                className="flex aspect-[3/4] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-border bg-card/50 p-4 text-center transition-colors hover:border-primary/60"
+                className="relative flex aspect-[3/4] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-border bg-card/50 p-4 text-center transition-colors hover:border-primary/60"
                 onClick={() => garmentInputRef.current?.click()}
               >
                 {garmentImage ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={garmentImage}
-                    alt="Garment"
-                    className="h-full w-full rounded-xl object-cover"
-                  />
+                  <>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={garmentImage}
+                      alt="Garment"
+                      className="h-full w-full rounded-xl object-cover"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Remove garment photo"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setGarmentImage(null);
+                      }}
+                      className="absolute right-6 top-6 flex h-7 w-7 items-center justify-center rounded-full bg-background/80 text-foreground shadow-sm transition-colors hover:bg-background"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </>
                 ) : (
                   <>
                     <ImagePlus className="mb-3 h-8 w-8 text-muted-foreground" />
@@ -602,7 +639,12 @@ export default function TryOnPage() {
               <Button
                 size="lg"
                 className="gap-2"
-                disabled={job.phase === "running" || !personImage || !garmentImage}
+                disabled={
+                  job.phase === "running" ||
+                  !personImage ||
+                  !garmentImage ||
+                  Boolean(status && !status.configured)
+                }
                 onClick={() => void handleRunTryOn()}
               >
                 {job.phase === "running" ? (
@@ -610,7 +652,11 @@ export default function TryOnPage() {
                 ) : (
                   <Shirt className="h-4 w-4" />
                 )}
-                {job.phase === "running" ? "Generating preview..." : "Try It On"}
+                {job.phase === "running"
+                  ? "Generating preview..."
+                  : status && !status.configured
+                    ? "Try-On Unavailable"
+                    : "Try It On"}
               </Button>
             </div>
 
@@ -660,19 +706,27 @@ export default function TryOnPage() {
                   initial={{ opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0 }}
-                  className="rounded-2xl border border-border bg-card/50 p-6"
+                  className="rounded-2xl border border-amber-500/20 bg-amber-500/[0.04] p-5"
                 >
-                  <h3 className="mb-2 flex items-center gap-2 text-base font-bold">
-                    <AlertTriangle className="h-5 w-5 text-amber-500" /> Provider
-                    not configured
+                  <h3 className="mb-1.5 flex items-center gap-2 text-sm font-semibold">
+                    <AlertTriangle className="h-4 w-4 text-amber-400" />
+                    Virtual try-on is not connected
                   </h3>
-                  <pre className="max-h-[260px] overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-4 text-xs text-muted-foreground">
-                    {job.message}
-                  </pre>
-                  <p className="mt-3 text-xs text-muted-foreground">
-                    Your photos were not uploaded anywhere. Once a provider is
-                    configured on the server, retry to get a real result.
+                  <p className="text-sm text-muted-foreground">
+                    Your photos were not uploaded anywhere. Live previews will
+                    work once a try-on GPU service is configured on the API
+                    server.
                   </p>
+                  {job.message && (
+                    <details className="mt-3 text-xs text-muted-foreground">
+                      <summary className="cursor-pointer select-none font-medium text-foreground/80 hover:text-foreground">
+                        Administrator setup details
+                      </summary>
+                      <pre className="mt-2 max-h-[220px] overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-muted/50 p-3 text-xs text-muted-foreground">
+                        {job.message}
+                      </pre>
+                    </details>
+                  )}
                 </motion.div>
               )}
 
